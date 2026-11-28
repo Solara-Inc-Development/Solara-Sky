@@ -1,0 +1,58 @@
+# CHANGELOG.md — Solara-Sky Development History
+
+All notable milestones, architectural additions, and verified changes in `Solara-Sky` are documented in this file.
+
+---
+
+## [Unreleased — Phase 10 Baseline + Full Documentation Suite] — 2026-11-28
+### Added
+- Added complete public documentation suite (`ARCHITECTURE.md`, `DECISIONS.md`, `FEATURES.md`, `PHASES.md`, `ROADMAP.md`, `SECURITY.md`, `BRANDING.md`, `CHANGELOG.md`, `TESTING.md`) and updated `README.md` doc links.
+
+---
+
+## [Phase 10 — Potion Effects, Golden Apples, Beds, Shields & Dynamic Torch Light] — 2026-11-28 (`ea7e990`)
+### Added
+- Created crate #13 `crates/sky-effects` (`src/lib.rs`) implementing server-ticked `Speed`, `Strength`, `Regeneration`, `Resistance`, and `Night Vision` buffs + Golden Apple (`REGENERATION II` + `RESISTANCE`).
+- Added bytecode-verified `s2c::UPDATE_MOB_EFFECT` (`0x87`) and `s2c::REMOVE_MOB_EFFECT` (`0x4F`) codecs in `crates/sky-protocol/src/survival.rs` plus `/effect` command.
+- Added `minecraft:red_bed` right-click personal respawn point saving + night-skip (`>= 12,500` ticks -> `1,000` morning ticks).
+- Added `minecraft:shield` `50%` melee/mob damage mitigation, Furnace `raw_gold -> gold_ingot` smelting, `30` total Survival crafting recipes (`gold_ingot`, `golden_apple`, `shield`, `red_bed`, `diamond_helmet`), and dynamic `torch` (`14`) & `glowstone` (`15`) chunk re-lighting (`LiveWorld::reencode_chunk_packet`).
+- Expanded test suite to **`39/39`** passing tests; verified green on Linux & Windows CI (`Run 46102701893`).
+
+---
+
+## [Phase 9 — 3D Bow/Arrow Projectiles, Wearable Armor, XP Levels & Doors/Ladders] — 2026-11-28 (`c06ee26`)
+### Added
+- Created crate #12 `crates/sky-projectile` (`src/lib.rs`) with ballistic `WorldArrow` flight, swept-AABB mob/PvP hit detection, knockback, and shooter XP rewards.
+- Added Leather, Iron, and Diamond armor equipping (`USE_ITEM` -> slots `36..=39`) and up to `80%` damage reduction.
+- Added bytecode-verified MC `26.3` `s2c::SET_EXPERIENCE` (`0x69`) XP progression, `/xp`, `25` crafting recipes, right-click `oak_door` open/close toggling (`7254 <-> 7252`), and `ladder` fall-distance reset (`38/38` tests).
+
+---
+
+## [Phase 8 — 5 Biomes, Structures, Chest & Furnace Block Entities, 8 Mobs & Weather] — 2026-11-28 (`57118e2`)
+### Added
+- Created crate #11 `crates/sky-block-entity` (`ChestBlockEntity` `27`-slot storage + Folia-ticked `FurnaceBlockEntity` smelting).
+- Expanded `sky-world` to `5` biomes (`Plains`, `Forest`, `Desert`, `SnowyTaiga`, `RockyPeaks`) with Birch/Spruce trees, Cacti, Snow/Ice lakes, Desert Wells, and Cobblestone Watchtower Ruins.
+- Expanded `sky-entity` to `8` Overworld mobs (`Pig`, `Cow`, `Sheep`, `Chicken`, `Zombie`, `Skeleton`, `Spider`, `Creeper`), added `/weather`, and added `LEVEL_EVENT(2001)` block-break particle broadcasts (`37/37` tests).
+
+---
+
+## [Phase 7 — Playable Survival Loop, Ores, Drops/Pickup, 16 Recipes, WorldClock & Lua] — 2026-11-27 (`9e683d7`)
+### Added
+- Created crate #10 `crates/sky-scripting` loading `plugins/*.lua` scripts (`welcome.lua`).
+- Added underground Coal, Iron, Gold & Diamond ore veins, `WorldItemDrop` entities + `20 TPS` auto-pickup (`TAKE_ITEM_ENTITY` `0x7F` + `SET_PLAYER_INVENTORY` `0x6E`), `16` crafting recipes, food consumption, Zombie melee attacks, and MC `26.3` `WorldClock` (`SET_TIME` `0x73` + `/time`) (`36/36` tests).
+
+---
+
+## [Phase 6 — Modular Multi-Crate Workspace, Generated Registries, Combat & Mob AI] — 2026-11-26 (`b1e4cd0`)
+### Added
+- Split server into modular crates (`sky-data`, `sky-inventory`, `sky-entity`, `sky-command`, `sky-api`), generated `1,658` items / `161` entities / `1,991` sounds / `128` particles / `40` mob effects, and implemented `PlayerVitals`, `c2s::ATTACK` PvP/PvE combat, `PERFORM_RESPAWN`, and initial Overworld Mob AI (`35/35` tests).
+
+---
+
+## [Phases 0–5 — Protocol `777`, Auth/Proxy, Worldgen, Lighting, Anvil & Folia Ticker] — 2026-11-25 (`cd98fc0` → `c25fc97`)
+### Added
+- Initialized standalone `Solara-Sky` Cargo workspace, MC `26.3` (`777`) Handshake/Status/Login/Configuration/Play state machine, RSA-1024 + `AES-128-CFB8` online auth, Velocity `HMAC-SHA256` & BungeeCord forwarding, `32` registries & `773` tags, `rayon` Overworld generator (`741 chunks/sec`), `24`-section Sky/Block BFS lighting, async Anvil `.mca` saving, Folia region ticker, `/tps` profiler, `sky-api` plugins, JSON ACL, and Linux/Windows GitHub Actions CI.
+
+---
+
+> **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**

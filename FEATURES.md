@@ -1,0 +1,59 @@
+# FEATURES.md — Solara-Sky Feature Matrix
+
+> **Target Minecraft Version:** Java Edition **`26.3`** (*Wilderness Bound*, Protocol **`777`**)  
+> **Current Baseline:** `Phase 10 Complete`
+
+---
+
+## 1. Implemented & Verified Features (`Phases 0–10`)
+
+### Networking, Auth & Proxy Support
+- [x] Server List Ping (`Status` JSON + latency `Ping`/`Pong` + plugin MOTD hook)
+- [x] `online-mode=true` (`RSA-1024`, Mojang `sessionserver` `hasJoined`, `AES-128-CFB8` stream cipher)
+- [x] `online-mode=false` (Vanilla-compatible `OfflinePlayer:<name>` UUIDv3)
+- [x] **Velocity modern forwarding** (`velocity:player_info` v1–v4 `HMAC-SHA256` signature check)
+- [x] **BungeeCord IP forwarding** (`Handshake` address payload decoding)
+- [x] Zlib packet compression, max frame bounds, and per-second packet rate limiting
+- [x] Full `Configuration` state (`minecraft:core` `26.3` known packs, `32` registries, `773` tags)
+
+### World Generation, Lighting & Persistence
+- [x] `24`-section bit-packed `PalettedBlocks` chunk storage (`Y = -64..319`)
+- [x] Multi-core `rayon` Overworld generator (`~741 chunks/sec`) with caves and Coal, Iron, Gold, Redstone & Diamond ores
+- [x] `5` Overworld biomes (`Plains`, `Forest`, `Desert`, `Snowy Taiga`, `Rocky Peaks`)
+- [x] Natural Oak/Birch/Spruce trees, Cacti, Snow/Ice basins, Desert Wells & Cobblestone Watchtower Ruins
+- [x] `24`-section Sky Light & Block Light BFS propagation + live `torch` (`14`) & `glowstone` (`15`) chunk re-lighting
+- [x] Async Anvil `.mca` region loading and atomic saving (`/save` + dirty chunk tracking)
+
+### Survival Gameplay, Combat, Entities & Containers
+- [x] Survival `PlayerVitals` (health, food, saturation, natural regen, fall damage, death & respawn)
+- [x] Melee PvE & PvP combat (`c2s::ATTACK`) with weapon damage tiers, knockback & hurt animations
+- [x] Wearable Leather, Iron & Diamond armor (`up to 80%` damage reduction) + `shield` (`50%` damage block)
+- [x] `3D` Bow & Arrow ballistic projectiles (`sky-projectile`) with swept-AABB mob/PvP hits
+- [x] `8` Overworld AI mobs (`Pig`, `Cow`, `Sheep`, `Chicken`, `Zombie`, `Skeleton`, `Spider`, `Creeper`)
+- [x] Floating `WorldItemDrop` entities on block break / mob death + `20 TPS` nearby auto-pickup
+- [x] Persistent `27`-slot `Chest` & ticking `Furnace` (`raw_iron`, `raw_gold`, `sand`, `cobblestone`, `beef`, `porkchop`)
+- [x] `30` Survival crafting recipes (`/craft`, `/recipes`), XP levels (`SET_EXPERIENCE`, `/xp`), Status Potion Effects (`Speed`, `Strength`, `Regeneration`, `Resistance`, `Night Vision`), and Golden Apples
+- [x] Interactive `oak_door` toggling, `ladder` fall-reset, `red_bed` personal respawn & night-skip, `26.3` `WorldClock` (`/time`), and Rain (`/weather`)
+
+### Server Administration & Plugins
+- [x] Folia-style regionized tick scheduler + `/tps` (`5s`/`1m` TPS & avg/`p95` MSPT profiler)
+- [x] Native Rust `sky-api` (`SkyPlugin`) + `.lua` script plugins (`plugins/*.lua`)
+- [x] JSON ACL (`ops.json`, `whitelist.json`, `banned-players.json`) & `Tab` command auto-completion
+
+---
+
+## 2. Partially Implemented Mechanics (Scoped for Upcoming Phases)
+
+- **Containers & Crafting:** Currently operated via right-click interaction and `/craft`; full `OPEN_SCREEN` / `CONTAINER_CLICK` interactive mouse windows and all `1,200+` JSON recipes arrive in **Phases 12 & 18**.
+- **Block Breaking:** Currently finishes immediately on `STOP_DESTROY_BLOCK`; per-block hardness validation, crack stages (`0..9`), and item durability arrive in **Phase 11**.
+- **Fluids:** Static water basins are generated; dynamic flowing water/lava (`0..7`) and buckets arrive in **Phase 14**.
+
+---
+
+## 3. Planned Features (`Phases 11–30`)
+
+See [PHASES.md](./PHASES.md) and [ROADMAP.md](./ROADMAP.md) for the complete `20`-phase plan covering Enchanting/Anvils, full Redstone + Pistons/Hoppers/TNT, Farming/Breeding/Fishing, Boats/Minecarts/Mounts/Elytra, Brewing (`40` effects), The Nether + Wither, The End + Ender Dragon, all `50+` Overworld/Cave biomes, Villages/Trading/Raids, Monuments/Ancient Cities (`Warden`)/Trial Chambers (`Mace`), Advancements/Scoreboards/Loot Tables, and extreme SIMD/Folia optimization.
+
+---
+
+> **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**

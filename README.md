@@ -2,7 +2,7 @@
 
 A fast, lightweight, open-source **Minecraft: Java Edition** server written in native Rust, built for low latency, low memory usage, and zero garbage-collection stalls.
 
-> **Status:** Active development (Phases 0–10 playable core complete across **13 modular crates**: MC `26.3` login/auth, Velocity/BungeeCord forwarding, Folia-style `rayon` multi-core regionized ticking, TPS/MSPT profiler, `sky-api` + `.lua` `sky-scripting` plugins, 5-biome Overworld terrain/structures/ores, dynamic Torch & Glowstone Sky/Block lighting, Chest & Furnace block entities, 8 Overworld mobs, 3D Bow/Arrow projectiles, Armor & Shield defense, XP levels, Status Potion Effects & Golden Apples, Beds & personal respawn points, 30 survival crafting recipes, interactive Doors/Ladders, weather & async Anvil `.mca` persistence).
+> **Status:** Active development — **Phases 0–10 Complete** across **13 modular crates** (`39/39` automated tests passing on Linux & Windows): MC `26.3` (`777`) login/auth, Velocity & BungeeCord forwarding, Folia-style `rayon` multi-core regionized ticking, TPS/MSPT profiler, `sky-api` + `.lua` `sky-scripting` plugins, 5-biome Overworld terrain/structures/ores, dynamic Torch & Glowstone Sky/Block lighting, Chest & Furnace block entities, 8 Overworld mobs, 3D Bow/Arrow projectiles, Armor & Shield defense, XP levels, Status Potion Effects & Golden Apples, Beds & personal respawn points, 30 survival crafting recipes, interactive Doors/Ladders, weather & async Anvil `.mca` persistence.
 > **Target Minecraft Version:** Java Edition **26.3** (*Wilderness Bound*, protocol **`777`**)
 > **Supported Platforms:** Windows & Linux
 
@@ -12,7 +12,7 @@ A fast, lightweight, open-source **Minecraft: Java Edition** server written in n
 - **Online & Offline Mode:** Toggleable via standard `server.properties` (`online-mode=true/false`), with full RSA-1024 + AES-128-CFB8 encryption and Mojang session verification in online mode.
 - **First-Class Proxy Support:** Native **Velocity modern forwarding** (HMAC-SHA256) and **BungeeCord** IP forwarding via `solara-sky.toml`.
 - **Fast Version Updates:** Built-in `tools/mc-codegen` imports official Mojang data reports (`--reports`) for packet IDs, block states, and registries.
-- **Extensible Architecture:** Clean `sky-api` crate for Solara-Sky's own high-performance plugin API.
+- **Extensible Architecture:** Clean `sky-api` crate + `.lua` scripting (`sky-scripting`) for server customization.
 
 ## Workspace Layout
 
@@ -28,8 +28,19 @@ A fast, lightweight, open-source **Minecraft: Java Edition** server written in n
 - `crates/sky-api` — Native Rust server plugin & event SDK (`SkyPlugin`)
 - `crates/sky-scripting` — Lightweight `.lua` plugin loader (`plugins/*.lua`) for custom commands, MOTD overrides, and chat filters without recompiling Rust
 - `crates/sky-server` — Standalone `solara-sky` server binary, Folia-style parallel region ticker, TPS/MSPT profiler, and `ops.json`/`whitelist.json`/`banned-players.json` ACL
-- `docs/` & `packaging/` — Architecture guides, tuning docs, Docker & systemd deployment configs
 - `tools/mc-codegen` — Code generator from Mojang official `--reports` JSON
+
+## Documentation Index
+
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — Internal multi-crate architecture & concurrency design
+- [FEATURES.md](./FEATURES.md) — Implemented, partial, and planned feature matrix
+- [PHASES.md](./PHASES.md) — Complete `Phase 0` – `Phase 30` development tracker
+- [ROADMAP.md](./ROADMAP.md) — Long-term 4-stage Vanilla `26.3` parity & optimization roadmap
+- [DECISIONS.md](./DECISIONS.md) — Technical Architecture Decision Records (ADRs)
+- [TESTING.md](./TESTING.md) — Build/lint/test commands, `39/39` test breakdown & CI validation
+- [SECURITY.md](./SECURITY.md) — Network hardening, encryption, proxy verification & disclosure policy
+- [BRANDING.md](./BRANDING.md) — Solara brand guidelines & Mojang EULA compliance
+- [CHANGELOG.md](./CHANGELOG.md) — Chronological milestone & commit history
 
 ## Building & Testing
 
