@@ -44,15 +44,15 @@
 
 ## 2. Partially Implemented Mechanics (Scoped for Upcoming Phases)
 
-- **Containers & Crafting:** Currently operated via right-click interaction and `/craft`; full `OPEN_SCREEN` / `CONTAINER_CLICK` interactive mouse windows and all `1,200+` JSON recipes arrive in **Phases 12 & 18**.
+- **Containers & Crafting:** Currently operated via right-click interaction and `/craft`; full `OPEN_SCREEN` / `CONTAINER_CLICK` interactive windows arrive in **Phase 12** and all `1,200+` Vanilla recipes (loaded at runtime from local official data) in **Phase 13**.
 - **Block Breaking:** Currently finishes immediately on `STOP_DESTROY_BLOCK`; per-block hardness validation, crack stages (`0..9`), and item durability arrive in **Phase 11**.
-- **Fluids:** Static water basins are generated; dynamic flowing water/lava (`0..7`) and buckets arrive in **Phase 14**.
+- **Fluids:** Static water basins are generated; dynamic flowing water/lava (`0..7`) and buckets arrive in **Phase 15**.
 
 ---
 
-## 3. Planned Features (`Phases 11–30`)
+## 3. Planned Features (`Phases 11–45`)
 
-See [PHASES.md](./PHASES.md) and [ROADMAP.md](./ROADMAP.md) for the complete `20`-phase plan covering Enchanting/Anvils, full Redstone + Pistons/Hoppers/TNT, Farming/Breeding/Fishing, Boats/Minecarts/Mounts/Elytra, Brewing (`40` effects), The Nether + Wither, The End + Ender Dragon, all `50+` Overworld/Cave biomes, Villages/Trading/Raids, Monuments/Ancient Cities (`Warden`)/Trial Chambers (`Mace`), Advancements/Scoreboards/Loot Tables, and extreme SIMD/Folia optimization.
+See [PHASES.md](./PHASES.md) and [ROADMAP.md](./ROADMAP.md) for the complete `35`-phase, 6-stage plan. **Stage 1 (`Phases 11–18`)** makes the server fully playable first (mining/durability, real container windows, all Vanilla recipes, block shapes, fluids, sounds, singleplayer loopback, enchanting & farming). Later stages cover Enchanting/Anvils, full Redstone + Pistons/Hoppers/TNT, Farming/Breeding/Fishing, Boats/Minecarts/Mounts/Elytra, Brewing (`40` effects), The Nether + Wither, The End + Ender Dragon, all `50+` Overworld/Cave biomes, Villages/Trading/Raids, Monuments/Ancient Cities (`Warden`)/Trial Chambers (`Mace`), Advancements/Scoreboards/Loot Tables, and extreme SIMD/Folia optimization.
 
 ---
 

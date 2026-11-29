@@ -28,6 +28,18 @@ This document records key technical decisions and the engineering reasoning behi
 - **Decision:** License `Solara-Sky` under `GPL-3.0-only` and implement all server logic cleanly from protocol specifications without copying decompiled Mojang source code or bundling Mojang `.jar` files.
 - **Reasoning:** Protects the project and its users from copyright/DMCA enforcement while keeping the server permanently free and open-source.
 
+## ADR-007: Playable-First 7-Stage / 46-Phase Roadmap
+- **Decision (2026-11-29):** Re-plan from `Phase 0–30` to `Phase 0–45`, grouped into `Stage 0`–`Stage 6`. Stage 1 (`Phases 11–18`) is reserved for everything required for a fully playable survival experience (mining, real container windows, all Vanilla recipes, block shapes, fluids, sounds, singleplayer loopback, enchanting, farming) before dimensions, redstone, and long-tail content.
+- **Reasoning:** Delivers a usable server early, keeps each phase small enough to test and CI-verify, and avoids building advanced systems on top of incomplete core mechanics.
+
+## ADR-008: Runtime Loading of Official Game Data (Recipes, Loot Tables, Tags)
+- **Decision:** Vanilla recipes, loot tables, and similar data will be read at runtime from the server admin's own locally obtained official game data, and never committed to this repository.
+- **Reasoning:** Avoids hand-coding thousands of entries, keeps version updates fast, and keeps the repository free of Mojang-copyrighted data.
+
+## ADR-009: Clean-Room Only — No Code From Other Reimplementations of Uncertain Provenance
+- **Decision:** Do not import or port source code from third-party Minecraft reimplementations whose provenance may include decompiled Mojang code, regardless of their stated open-source license. General-purpose crates from `crates.io` remain allowed.
+- **Reasoning:** An open-source license on a derivative work does not remove Mojang's rights; importing such code could taint this project and expose it to takedown.
+
 ---
 
 > **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**

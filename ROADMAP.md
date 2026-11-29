@@ -1,34 +1,43 @@
 # ROADMAP.md — Solara-Sky Long-Term Roadmap
 
-`Solara-Sky` is engineered in four major stages to deliver **100% Vanilla Minecraft: Java Edition `26.3` gameplay parity** with native Rust multi-core performance.
+`Solara-Sky` is built in **7 stages (`Stage 0` – `Stage 6`, `Phases 0–45`)** toward complete **Vanilla Minecraft: Java Edition `26.3` gameplay parity** with native Rust multi-core performance.
+
+The roadmap is **playable-first**: Stage 1 makes the server a fully playable survival experience. Later stages add more content on top of that base.
+
+See [PHASES.md](./PHASES.md) for the per-phase table.
 
 ---
 
-## Completed Foundation (`Phases 0–10`) — DONE
-- Full MC `26.3` (`777`) network protocol, Online/Offline auth, Velocity & BungeeCord proxy support, `32` registries & `773` tags.
-- `13` modular crates, multi-core `5`-biome Overworld terrain + caves + ores + structures, `24`-section Sky/Block lighting + dynamic Torch/Glowstone re-lighting, and async Anvil `.mca` saving.
-- Playable Survival loop: health/hunger/fall damage, PvE/PvP combat, Armor & Shield mitigation, `3D` Bow/Arrows, `8` mobs, `27`-slot Chests, smelting Furnaces, item drops/pickup, `30` recipes, XP levels, Potion Effects, Golden Apples, Doors/Ladders, Red Beds, Day/Night `WorldClock`, Weather, `sky-api` + `.lua` plugins, and JSON ACL.
+## Stage 0: Core Engine & Survival Foundation (`Phases 0–10`) — DONE
+- Full MC `26.3` (`777`) protocol, Online/Offline auth, Velocity & BungeeCord forwarding, `32` registries & `773` tags.
+- `13` modular crates, multi-core `5`-biome Overworld terrain + caves + ores + structures, `24`-section Sky/Block lighting + dynamic Torch/Glowstone light, async Anvil `.mca` saving, Folia-style ticking.
+- Basic survival loop: health/hunger, PvE/PvP, Armor & Shields, Bow/Arrows, `8` mobs, Chests, Furnaces, drops/pickup, `30` recipes, XP, Potion Effects, Beds, Day/Night, Weather, `sky-api` + `.lua` plugins, JSON ACL.
 
----
+## Stage 1: Fully Playable Survival Game (`Phases 11–18`) — FIRST PRIORITY
+- Block hardness, tool tiers, crack stages, item durability, sneak/sprint sync.
+- Real Vanilla container windows (Crafting Table, Chests, Furnaces).
+- All `1,200+` Vanilla recipes and block loot loaded at runtime from the admin's local official game data (never stored in this repository).
+- Directional block placement (stairs, slabs, fences, doors, ...), flowing water/lava + buckets.
+- Sound events, skin/cape forwarding, singleplayer loopback mode, seeds & core admin commands.
+- Enchanting, Anvil, Grindstone, crops, bone meal, animal breeding.
 
-## Stage 1: Core Survival Fidelity, Real Window GUIs & Fluids (`Phases 11–15`)
-- Server-validated block hardness, tool harvest tiers, block-crack animations, item durability, and sneak (`Shift`) pose sync.
-- Full Vanilla container window packets (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace, Shulker Box).
-- Full directional block-state placement (stairs, slabs, fences, walls, trapdoors, signs), dynamic water/lava flow (`0..7`) + buckets, and Enchanting Table + Anvil + Grindstone mechanics.
+## Stage 2: Beat-the-Game Progression (`Phases 19–25`)
+- Brewing and all `40` effects; boats, minecarts, horses, fishing.
+- **The Nether** (portals, fortresses, bastions, piglins, **Wither**, beacons, Netherite smithing).
+- **The End** (strongholds, **Ender Dragon**, End Cities, shulkers, **Elytra**).
+- Advancements, statistics, Hardcore & Spectator.
 
-## Stage 2: Redstone Automation, All Recipes, Farming, Vehicles & Brewing (`Phases 16–21`)
-- Complete `0..15` Redstone signal engine, Repeaters, Comparators, Pistons/Sticky Pistons (`12`-block Slime/Honey push solver), Hoppers, Dispensers, Observers, and TNT explosions.
-- Data-driven `1,200+` JSON recipe loader (including Stonecutter, Netherite Smithing, and Armor Trims).
-- Farming/crops, animal breeding/taming, fishing, Boats, Minecarts/Rails, Horses/Mounts, Elytra + Firework flight, and Brewing Stand (`40` potion effects).
+## Stage 3: Redstone & Automation (`Phases 26–29`)
+- Full `0..15` redstone, repeaters, comparators, pistons (`12`-block push + slime/honey), hoppers, dispensers, crafter, observers, TNT explosions, falling blocks, armor stands.
 
-## Stage 3: Dimensions, Bosses, Full Worldgen & Structures (`Phases 22–26`)
-- **The Nether** (`1:8` portals, 5 biomes, Fortresses, Bastions, Piglin bartering, Blazes, Ghasts, **Wither Boss**, Beacons).
-- **The End** (Strongholds, **Ender Dragon** boss fight, Outer End Islands, End Cities/Ships, Shulkers, Ender Chests).
-- All `50+` Overworld surface & 3D cave biomes (`Lush`, `Dripstone`, `Deep Dark`), Villages + `15` Villager trading professions + Raids, Ocean Monuments, Woodland Mansions, Ancient Cities (**Warden**), and Trial Chambers (**`Mace`** & `Breeze`).
+## Stage 4: Full World (`Phases 30–36`)
+- All `50+` Overworld & cave biomes, dungeons, mineshafts, temples, villages + `15` professions + trading, raids, ocean monuments, woodland mansions, ancient cities (**Warden**), trial chambers (**Mace**, Breeze) and `26.3` additions.
 
-## Stage 4: Complete Vanilla Systems & Extreme Rust Optimization (`Phases 27–30`)
-- Full `161`-entity equipment/metadata sync, `1,991` sound broadcasts, Advancements, Statistics, Scoreboards/Teams, Bossbars, JSON Loot Tables, and full Brigadier commands (`/execute`, `/fill`, `/clone`, `/gamerule`).
-- Lock-free Folia region queues, SIMD worldgen/lighting kernels, zero-allocation packet framing, and high-concurrency stress benchmarks.
+## Stage 5: Complete Content & Extensibility (`Phases 37–42`)
+- All `161` entities, all utility blocks/items, creative mode, full Brigadier commands, scoreboards, custom datapacks, and a pure-Rust plugin SDK (with sandboxed WASM).
+
+## Stage 6: Extreme Optimization & Release (`Phases 43–45`)
+- SIMD worldgen/lighting, lock-free region queues, zero-allocation packet paths, `1,000+` bot stress tests, differential parity testing against Vanilla, security fuzzing, and production release hardening.
 
 ---
 

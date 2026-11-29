@@ -58,9 +58,9 @@ cargo build --release --bin solara-sky
 
 ---
 
-## 4. Known Scope Limitations (Tracked for Phases `11–30`)
+## 4. Known Scope Limitations (Tracked for Phases `11–45`)
 
-- Interactive `OPEN_SCREEN` / `CONTAINER_CLICK` mouse GUI windows, per-block mining hardness timers, item durability bars, flowing fluids, full Redstone circuits, and Nether/End dimensions are planned in `PHASES.md` (`Phases 11–30`) and are intentionally not marked complete yet.
+- Interactive `OPEN_SCREEN` / `CONTAINER_CLICK` mouse GUI windows, per-block mining hardness timers, item durability bars, flowing fluids, full Redstone circuits, and Nether/End dimensions are planned in `PHASES.md` (`Phases 11–45`) and are intentionally not marked complete yet.
 
 ---
 

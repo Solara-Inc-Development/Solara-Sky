@@ -1,9 +1,12 @@
-# PHASES.md — Solara-Sky Development Phases (`Phase 0` – `Phase 30`)
+# PHASES.md — Solara-Sky Development Phases (`Phase 0` – `Phase 45`)
 
-> **Overall Progress:** `11 / 31` Milestones (`Phases 0–10` Complete; `Phases 11–30` Planned)  
-> **Target:** 100% Complete, Ultra-Optimized Vanilla Minecraft: Java Edition `26.3` (`777`) Server
+> **Overall Progress:** `11 / 46` Phases (`Phases 0–10` Complete; `Phases 11–45` Planned)  
+> **Structure:** `7` Stages (`Stage 0` – `Stage 6`) — **Playable-First**: Stage 1 delivers a fully playable survival game before later stages add more content.  
+> **Target:** Complete, optimized Vanilla Minecraft: Java Edition `26.3` (`777`) server
 
 ---
+
+## Stage 0 — Core Engine & Survival Foundation (`Phases 0–10`) — COMPLETE
 
 | Phase | Title | Status | Commit / Notes |
 | :--- | :--- | :--- | :--- |
@@ -18,26 +21,71 @@
 | **Phase 8** | `5` Biomes, Structures, Chest & Furnace Block Entities, `8` Mobs & Weather | **Completed** | `57118e2` |
 | **Phase 9** | `3D` Bow/Arrow Projectiles, Wearable Armor Defense, XP Levels, Doors/Ladders & `25` Recipes | **Completed** | `c06ee26` |
 | **Phase 10** | Status Potion Effects, Golden Apples, Beds & Night-Skip, Shields, `30` Recipes & Torch Light | **Completed** | `ea7e990` |
-| **Phase 11** | Block Hardness, Harvest Tool Tiers, Crack Stages, Item Durability & Sneak (`Shift`) Sync | Planned | Next (on approval) |
-| **Phase 12** | Full Vanilla Container/Window Protocol (`3x3` Crafting, Chest, Furnace, Barrel, Shulker) | Planned | Stage 1 |
-| **Phase 13** | Non-Cube Block State Placement (Slabs, Stairs, Fences, Walls, Trapdoors, Signs, Lanterns) | Planned | Stage 1 |
-| **Phase 14** | Water & Lava Cellular Flow (`0..7`), Buckets, Obsidian/Cobble Gen, Oxygen & Drowning | Planned | Stage 1 |
-| **Phase 15** | Enchanting Table, Bookshelf Power, Anvil Combine/Repair, Grindstone & Full Enchantments | Planned | Stage 1 |
-| **Phase 16** | Redstone Signal Engine (`0..15`), Dust, Repeaters, Comparators, Switches & Iron Doors | Planned | Stage 2 |
-| **Phase 17** | Pistons, Sticky Pistons (`12`-Block Push + Slime/Honey), Hoppers, Dispensers, Observers & TNT | Planned | Stage 2 |
-| **Phase 18** | Data-Driven `1,200+` Vanilla JSON Recipes, Stonecutter & Netherite Smithing / Armor Trims | Planned | Stage 2 |
-| **Phase 19** | Farming, Crop Growth, Bone Meal, Animal Breeding, Wolf/Cat Taming, Leads & Fishing | Planned | Stage 2 |
-| **Phase 20** | Boats, Minecarts & Rails, Saddled Mounts (`Horse`/`Camel`/`Strider`) & Elytra Firework Flight | Planned | Stage 2 |
-| **Phase 21** | Brewing Stand State Machine, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows | Planned | Stage 2 |
-| **Phase 22** | The Nether Dimension (`1:8` Portals, 5 Biomes, Fortress/Bastion, Piglins, Blazes, Wither Boss & Beacons) | Planned | Stage 3 |
-| **Phase 23** | The End Dimension (Strongholds, Ender Dragon Boss, Outer Islands, End Cities, Shulkers & Pearls) | Planned | Stage 3 |
-| **Phase 24** | All `50+` Overworld & 3D Cave Biomes (`Lush`, `Dripstone`, `Deep Dark`) + Mineshafts/Dungeons/Geodes | Planned | Stage 3 |
-| **Phase 25** | Villages, `15` Villager Professions & Trading, Iron Golems, Pillager Outposts & Raid Waves | Planned | Stage 3 |
-| **Phase 26** | Ocean Monuments, Woodland Mansions, Ancient Cities (`Warden`) & Trial Chambers (`Breeze` / `Mace`) | Planned | Stage 3 |
-| **Phase 27** | Complete `161` Entity Metadata/Equipment Sync, Crossbows, Tridents, Banners, Maps & `128` Particles | Planned | Stage 4 |
-| **Phase 28** | Server Sound Dispatch (`1,991` IDs), Vanilla Advancements, Statistics, Bossbars, Scoreboards & Books | Planned | Stage 4 |
-| **Phase 29** | Full Brigadier Commands (`/execute`, `/fill`, `/clone`, `/gamerule`), Loot Tables, Lightning & Spectator | Planned | Stage 4 |
-| **Phase 30** | Extreme SIMD/Lock-Free Folia Optimization, `1,000+` Player Stress Suite & Release Hardening | Planned | Stage 4 |
+
+## Stage 1 — Fully Playable Survival Game (`Phases 11–18`) — FIRST PRIORITY
+
+| Phase | Title | Status |
+| :--- | :--- | :--- |
+| **Phase 11** | Block Hardness, Harvest Tool Tiers, Crack Stages, Item Durability & Sneak/Sprint Sync | Planned (next, on approval) |
+| **Phase 12** | Full Vanilla Container/Window Protocol (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace) | Planned |
+| **Phase 13** | Runtime Data-Pack Loader — All `1,200+` Vanilla Recipes & Block Loot Tables (read from the admin's local official data; zero Mojang files in Git) | Planned |
+| **Phase 14** | Full Block-State Placement (Stairs, Slabs, Fences, Walls, Doors, Trapdoors, Torches, Lanterns, Log Axis) | Planned |
+| **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | Planned |
+| **Phase 16** | Server Sound Event Dispatch & Mojang Skin/Cape Profile Forwarding | Planned |
+| **Phase 17** | Singleplayer Loopback Mode (local launch by a client), World Seeds & Core Admin Commands (`/seed`, `/gamemode`, `/tp`, `/give`) | Planned |
+| **Phase 18** | Enchanting Table, Anvil, Grindstone, Core Enchantments, Crops, Bone Meal, Animal Breeding & Shears | Planned |
+
+## Stage 2 — Beat-the-Game Progression: Nether, End, Bosses & Mobility (`Phases 19–25`)
+
+| Phase | Title | Status |
+| :--- | :--- | :--- |
+| **Phase 19** | Brewing Stand, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows | Planned |
+| **Phase 20** | Boats, Minecarts & Rails, Horses/Donkeys/Mules, Leads & Fishing | Planned |
+| **Phase 21** | The Nether Dimension (`1:8` Portals, `5` Biomes, Fortresses, Bastions, Respawn Anchor) | Planned |
+| **Phase 22** | Nether Mobs, Piglin Bartering, Smithing (Netherite + Armor Trims), **Wither Boss** & Beacons | Planned |
+| **Phase 23** | Strongholds, Eyes of Ender, The End & **Ender Dragon** Boss Fight | Planned |
+| **Phase 24** | Outer End Islands, End Cities/Ships, Shulkers, Ender Chests/Pearls & **Elytra + Firework** Flight | Planned |
+| **Phase 25** | Advancements, Player Statistics, Hardcore & Spectator Modes | Planned |
+
+## Stage 3 — Redstone Engineering, Automation & Explosions (`Phases 26–29`)
+
+| Phase | Title | Status |
+| :--- | :--- | :--- |
+| **Phase 26** | Redstone Signal Graph (`0..15`): Dust, Torches, Repeaters, Comparators, Switches, Plates, Lamps & Iron Doors | Planned |
+| **Phase 27** | Pistons & Sticky Pistons (`12`-Block Push Solver + Slime/Honey) | Planned |
+| **Phase 28** | Hoppers, Droppers, Dispensers, Crafter, Observers, Note Blocks & Jukeboxes | Planned |
+| **Phase 29** | Explosion Engine (TNT, Creeper, Bed, End Crystal), Falling Blocks & Armor Stands | Planned |
+
+## Stage 4 — Full World: Biomes, Villages, Raids & Structures (`Phases 30–36`)
+
+| Phase | Title | Status |
+| :--- | :--- | :--- |
+| **Phase 30** | All `50+` Overworld Surface & 3D Cave Biomes (Multi-Noise Biome Router) | Planned |
+| **Phase 31** | Dungeons/Spawners, Mineshafts, Geodes, Desert & Jungle Temples, Igloos, Witch Huts & Ruined Portals | Planned |
+| **Phase 32** | Jigsaw Villages, `15` Villager Professions & Trading, Wandering Trader & Iron Golems | Planned |
+| **Phase 33** | Pillager Outposts, Illagers, Multi-Wave Raids, Totem of Undying & Hero of the Village | Planned |
+| **Phase 34** | Oceans, Shipwrecks, Treasure Maps, Conduits, Tridents & Ocean Monuments | Planned |
+| **Phase 35** | Woodland Mansions, Ancient Cities, Sculk Vibration System & **Warden** | Planned |
+| **Phase 36** | Trial Chambers, Trial Spawners, Vaults, Breeze, Bogged, Wind Charges, **Mace** & `26.3` Additions | Planned |
+
+## Stage 5 — Complete Content, Creative, Commands & Plugins (`Phases 37–42`)
+
+| Phase | Title | Status |
+| :--- | :--- | :--- |
+| **Phase 37** | All `161/161` Entities (remaining passive, neutral, pet & `26.3` mobs) | Planned |
+| **Phase 38** | All Utility Blocks & Items (Signs, Books/Lecterns, Banners/Loom, Stonecutter, Maps, Campfires, Candles, Copper, Bundles) | Planned |
+| **Phase 39** | Creative Mode Validation, Pick-Block, Structure Blocks & Command Blocks | Planned |
+| **Phase 40** | Full Brigadier Command Tree (`/execute`, `/fill`, `/clone`, `/gamerule`, ...), Scoreboards, Teams, Bossbars & World Border | Planned |
+| **Phase 41** | Custom DataPacks + `/reload` (recipes, tags, loot tables, dimensions, functions) | Planned |
+| **Phase 42** | Pure-Rust Plugin SDK (`sky-api` v2 + sandboxed pure-Rust WASM), Permissions & Multi-World | Planned |
+
+## Stage 6 — Extreme Optimization & Release Hardening (`Phases 43–45`)
+
+| Phase | Title | Status |
+| :--- | :--- | :--- |
+| **Phase 43** | Extreme Server Optimization (SIMD worldgen/lighting, lock-free Folia queues, zero-alloc packets, `1,000+` bot stress suite) | Planned |
+| **Phase 44** | Dynamic View-Distance Streaming, Priority Chunk Queues & Network Packet Batching | Planned |
+| **Phase 45** | Vanilla Differential Parity Testing, Security Fuzzing & Production Release Hardening | Planned |
 
 ---
 
