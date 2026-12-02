@@ -54,6 +54,10 @@ struct Cli {
     /// Optional port override (overrides server-port in server.properties)
     #[arg(long)]
     port: Option<u16>,
+
+    /// Optional path to local Vanilla server.jar or extracted data/ directory for runtime recipes & loot tables
+    #[arg(long)]
+    vanilla_data: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -69,11 +73,52 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(&cli.config_dir)
         .with_context(|| format!("create config dir {}", cli.config_dir.display()))?;
 
+    crate::config::ensure_eula_accepted(&cli.config_dir)?;
+
     let mut props = ServerProperties::load_or_create(&cli.config_dir.join("server.properties"))?;
     if let Some(port) = cli.port {
         props.server_port = port;
     }
     let sky_cfg = SkyConfig::load_or_create(&cli.config_dir.join("solara-sky.toml"))?;
+
+    let candidate_data_path = cli
+        .vanilla_data
+        .clone()
+        .or_else(|| std::env::var_os("SOLARA_VANILLA_DATA").map(PathBuf::from))
+        .or_else(|| sky_cfg.vanilla_data_path.as_deref().map(PathBuf::from))
+        .or_else(|| {
+            let local_data = cli.config_dir.join("data");
+            local_data.join("minecraft").is_dir().then_some(local_data)
+        })
+        .or_else(|| {
+            let local_jar = cli.config_dir.join("server.jar");
+            local_jar.is_file().then_some(local_jar)
+        });
+    let datapack = if let Some(ref dp_path) = candidate_data_path {
+        match sky_inventory::RuntimeDataPack::load_from_path(dp_path) {
+            Ok(dp) => {
+                info!(
+                    path = %dp_path.display(),
+                    recipes = dp.recipes.len(),
+                    block_loots = dp.block_loots.len(),
+                    item_tags = dp.item_tags.len(),
+                    "loaded runtime Vanilla data-pack"
+                );
+                dp
+            }
+            Err(err) => {
+                warn!(path = %dp_path.display(), error = %err, "failed to load runtime data-pack; using built-in recipe subset");
+                sky_inventory::RuntimeDataPack::builtin_fallback()
+            }
+        }
+    } else {
+        info!(
+            recipes = 30,
+            "no external Vanilla data-pack configured (--vanilla-data / SOLARA_VANILLA_DATA); using built-in recipe subset"
+        );
+        sky_inventory::RuntimeDataPack::builtin_fallback()
+    };
+    sky_inventory::datapack::init_active_datapack(datapack);
 
     info!(
         mc_version = sky_protocol::MINECRAFT_VERSION,

@@ -298,6 +298,11 @@ static SHAPED_RECIPES: &[ShapedPattern] = &[
 
 /// Evaluates `2x2` or `3x3` crafting grid contents against shaped & shapeless Survival recipes.
 pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemStack> {
+    if let Some(dp) = crate::datapack::active_datapack()
+        && let Some(res) = dp.match_crafting_grid(grid, grid_side as u8, grid_side as u8)
+    {
+        return Some(res);
+    }
     if grid_side == 0 || grid.len() < grid_side * grid_side {
         return None;
     }

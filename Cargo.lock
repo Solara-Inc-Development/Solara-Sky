@@ -1476,6 +1476,8 @@ dependencies = [
 name = "sky-inventory"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "flate2",
+ "serde_json",
  "sky-data",
 ]
 

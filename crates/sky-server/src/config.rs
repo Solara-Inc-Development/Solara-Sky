@@ -215,6 +215,48 @@ pub struct SkyConfig {
     pub proxy: ProxyConfig,
     #[serde(default)]
     pub performance: PerformanceConfig,
+    /// Optional path to the admin's local Vanilla `data/` directory or `server.jar`
+    /// for runtime loading of all official recipes, item tags, and block loot tables.
+    #[serde(default)]
+    pub vanilla_data_path: Option<String>,
+}
+
+/// Enforces `eula=true` in `<config_dir>/eula.txt` (or `SOLARA_EULA=true`).
+pub fn ensure_eula_accepted(config_dir: &Path) -> Result<()> {
+    if std::env::var("SOLARA_EULA")
+        .map(|v| v.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    let eula_path = config_dir.join("eula.txt");
+    if !eula_path.exists() {
+        fs::write(
+            &eula_path,
+            "# By changing the setting below to TRUE you are indicating your agreement to our EULA (https://aka.ms/MinecraftEULA).\neula=false\n",
+        )
+        .with_context(|| format!("write {}", eula_path.display()))?;
+        anyhow::bail!(
+            "You need to agree to the EULA in order to run the server. Set eula=true in {}",
+            eula_path.display()
+        );
+    }
+    let raw =
+        fs::read_to_string(&eula_path).with_context(|| format!("read {}", eula_path.display()))?;
+    let accepted = raw.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.starts_with('#')
+            && trimmed.split_once('=').is_some_and(|(k, v)| {
+                k.trim().eq_ignore_ascii_case("eula") && v.trim().eq_ignore_ascii_case("true")
+            })
+    });
+    if !accepted {
+        anyhow::bail!(
+            "You need to agree to the EULA in order to run the server. Set eula=true in {}",
+            eula_path.display()
+        );
+    }
+    Ok(())
 }
 
 impl SkyConfig {

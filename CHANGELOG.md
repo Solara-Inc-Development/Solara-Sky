@@ -4,7 +4,16 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
-## [Phase 12 — Full Vanilla Container/Window Protocol & GUIs] — 2026-12-02
+## [Phase 13 — Runtime Data-Pack Loader, EULA Gate & Recipe Book Protocol] — 2026-12-02
+### Added
+- Added `crates/sky-inventory/src/datapack.rs` (`RuntimeDataPack`, `RuntimeRecipe`, `BlockLootTable`, plus minimal bounds-checked `.jar`/`.zip` reader via `flate2`) loading Vanilla `data/minecraft/{tags/item,recipe,loot_table/blocks}` at runtime from the server admin's local official data (zero Mojang assets in Git), with built-in fallback for standalone tests.
+- Added `eula.txt` `eula=true` enforcement (`ensure_eula_accepted` in `sky-server/src/config.rs`) and `--vanilla-data` / `SOLARA_VANILLA_DATA` / `vanilla_data_path` startup loading in `sky-server/src/main.rs` (verified loading `1,669` recipes, `1,187` block loot tables, and `236` item tags at runtime).
+- Added MC `26.3` (`777`) Recipe Book codecs in `crates/sky-protocol/src/survival.rs`: `s2c::RECIPE_BOOK_SETTINGS` (`0x4D`), `RECIPE_BOOK_ADD` (`0x4B`), `RECIPE_BOOK_REMOVE` (`0x4C`), `PLACE_GHOST_RECIPE` (`0x40`), `c2s::PLACE_RECIPE` (`0x27`), `RECIPE_BOOK_CHANGE_SETTINGS` (`0x2F`), and `RECIPE_BOOK_SEEN_RECIPE` (`0x30`).
+- Wired `apply_place_recipe` auto-fill, datapack furnace smelting (`tick_smelt_with_resolver`), and datapack block loot evaluation in `sky-server`, expanding automated tests to **`43/43`** passing (`0` warnings).
+
+---
+
+## [Phase 12 — Full Vanilla Container/Window Protocol & GUIs] — 2026-12-02 (`ee2e4bb`)
 ### Added
 - Added `crates/sky-inventory/src/container.rs` (`MenuKind`, `ClickMode`, `match_crafting_grid` `2x2`/`3x3` shaped & shapeless matching, and `WindowSlotView::apply_click` supporting `PICKUP`, `QUICK_MOVE`, `SWAP`, `CLONE`, `THROW`, `QUICK_CRAFT`, and `PICKUP_ALL`).
 - Added MC `26.3` (`777`) container wire codecs in `crates/sky-protocol/src/survival.rs`: `s2c::OPEN_SCREEN` (`0x3C`), `s2c::CONTAINER_SET_CONTENT` (`0x12`), `s2c::CONTAINER_SET_SLOT` (`0x14`), `s2c::CONTAINER_SET_DATA` (`0x13`), `s2c::CONTAINER_CLOSE` (`0x11`), `c2s::CONTAINER_CLICK` (`0x12`), and `c2s::CONTAINER_CLOSE` (`0x13`), plus `HashedStack` / `OPTIONAL_STREAM_CODEC` helpers and round-trip tests.

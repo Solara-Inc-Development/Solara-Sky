@@ -45,13 +45,16 @@ use sky_protocol::packets::{
     LoginKeyC2s, ProfileProperty, ServerStatusJson, offline_player_uuid, parse_bungeecord_address,
 };
 use sky_protocol::survival::{
-    CLIENT_CMD_PERFORM_RESPAWN, PlayerInputFlags, decode_attack_entity, decode_client_command,
-    decode_command_suggestion, decode_container_click, decode_container_close, decode_use_item_rot,
+    CLIENT_CMD_PERFORM_RESPAWN, PlayerInputFlags, RecipeBookAddEntry, RecipeBookSettings,
+    RecipeDisplay, SlotDisplay, decode_attack_entity, decode_client_command,
+    decode_command_suggestion, decode_container_click, decode_container_close, decode_place_recipe,
+    decode_recipe_book_change_settings, decode_recipe_book_seen_recipe, decode_use_item_rot,
     encode_animate, encode_block_destruction, encode_command_suggestions,
     encode_container_set_content, encode_container_set_data, encode_hurt_animation,
-    encode_level_event, encode_open_screen, encode_remove_mob_effect, encode_respawn,
-    encode_set_experience, encode_set_health, encode_set_player_inventory_slot_damaged,
-    encode_set_time_26_3, encode_update_mob_effect,
+    encode_level_event, encode_open_screen, encode_place_ghost_recipe, encode_recipe_book_add,
+    encode_recipe_book_settings, encode_remove_mob_effect, encode_respawn, encode_set_experience,
+    encode_set_health, encode_set_player_inventory_slot_damaged, encode_set_time_26_3,
+    encode_update_mob_effect,
 };
 use sky_protocol::velocity::{
     VELOCITY_MAX_SUPPORTED_VERSION, VELOCITY_PLAYER_INFO_CHANNEL, verify_velocity_player_info,
@@ -743,6 +746,94 @@ const fn to_harvest_tier(tier: ToolTier) -> HarvestTier {
         ToolTier::Diamond => HarvestTier::Diamond,
         ToolTier::Netherite => HarvestTier::Netherite,
     }
+}
+
+fn to_slot_display(allowed: &[u32]) -> SlotDisplay {
+    match allowed.len() {
+        0 => SlotDisplay::Empty,
+        1 => SlotDisplay::Item(allowed[0]),
+        _ => SlotDisplay::Composite(
+            allowed
+                .iter()
+                .take(8)
+                .map(|&id| SlotDisplay::Item(id))
+                .collect(),
+        ),
+    }
+}
+
+fn to_recipe_display(r: &sky_inventory::RuntimeRecipe) -> Option<RecipeDisplay> {
+    let result = SlotDisplay::Item(r.result.item_id);
+    match &r.kind {
+        sky_inventory::RuntimeRecipeKind::CraftingShaped {
+            width,
+            height,
+            slots,
+        } => Some(RecipeDisplay::CraftingShaped {
+            width: *width,
+            height: *height,
+            ingredients: slots.iter().map(|s| to_slot_display(s)).collect(),
+            result,
+            crafting_station: SlotDisplay::Item(sky_data::generated_items::id::CRAFTING_TABLE),
+        }),
+        sky_inventory::RuntimeRecipeKind::CraftingShapeless { ingredients } => {
+            Some(RecipeDisplay::CraftingShapeless {
+                ingredients: ingredients.iter().map(|s| to_slot_display(s)).collect(),
+                result,
+                crafting_station: SlotDisplay::Item(sky_data::generated_items::id::CRAFTING_TABLE),
+            })
+        }
+        sky_inventory::RuntimeRecipeKind::Smelting {
+            station,
+            ingredient,
+            cooking_ticks,
+            experience,
+        } => {
+            let station_item = match station {
+                sky_inventory::SmeltStationKind::Blasting => {
+                    sky_data::generated_items::id::BLAST_FURNACE
+                }
+                sky_inventory::SmeltStationKind::Smoking => sky_data::generated_items::id::SMOKER,
+                sky_inventory::SmeltStationKind::Campfire => {
+                    sky_data::generated_items::id::CAMPFIRE
+                }
+                sky_inventory::SmeltStationKind::Furnace => sky_data::generated_items::id::FURNACE,
+            };
+            Some(RecipeDisplay::Furnace {
+                ingredient: to_slot_display(ingredient),
+                fuel: SlotDisplay::AnyFuel,
+                result,
+                crafting_station: SlotDisplay::Item(station_item),
+                duration: *cooking_ticks as i32,
+                experience: *experience,
+            })
+        }
+        sky_inventory::RuntimeRecipeKind::Stonecutting { .. } => None,
+    }
+}
+
+fn build_recipe_book_add_entries() -> Vec<RecipeBookAddEntry> {
+    let fallback = sky_inventory::RuntimeDataPack::builtin_fallback();
+    let dp = sky_inventory::datapack::active_datapack().unwrap_or(&fallback);
+    dp.recipes
+        .iter()
+        .filter_map(|r| {
+            let display = to_recipe_display(r)?;
+            Some(RecipeBookAddEntry {
+                id: r.id,
+                display,
+                group: None,
+                category_id: r.category_id,
+                flags: 0x03, // notification | highlight
+            })
+        })
+        .collect()
+}
+
+fn recipe_display_by_id(recipe_id: u32) -> Option<RecipeDisplay> {
+    let fallback = sky_inventory::RuntimeDataPack::builtin_fallback();
+    let dp = sky_inventory::datapack::active_datapack().unwrap_or(&fallback);
+    dp.recipe_by_id(recipe_id).and_then(to_recipe_display)
 }
 
 async fn sync_player_inventory(conn: &mut FramedConnection, inv: &PlayerInventory) -> Result<()> {
@@ -1595,6 +1686,19 @@ async fn handle_play(
             .await?;
     }
     sync_player_inventory(conn, &starter_inv).await?;
+    conn.send_packet(
+        s2c::RECIPE_BOOK_SETTINGS,
+        &encode_recipe_book_settings(&RecipeBookSettings::default()),
+    )
+    .await?;
+    let rb_entries = build_recipe_book_add_entries();
+    if !rb_entries.is_empty() {
+        conn.send_packet(
+            s2c::RECIPE_BOOK_ADD,
+            &encode_recipe_book_add(&rb_entries, true),
+        )
+        .await?;
+    }
 
     conn.send_packet(s2c::SET_HEALTH, &encode_set_health(20.0, 20, 5.0))
         .await?;
@@ -2408,18 +2512,42 @@ async fn handle_play(
                                         if can_harvest_block(old_state, held_tool, held_tier)
                                             && let Some(br) =
                                                 generated_blocks::block_by_state_id(old_state)
-                                            && let Some((drop_item, drop_cnt)) =
-                                                block_survival_drop(br.name)
                                         {
-                                            let drop_eid = state
-                                                .next_entity_id
-                                                .fetch_add(1, Ordering::Relaxed);
-                                            let drop = state.world.spawn_item_drop(
-                                                drop_eid,
-                                                drop_item,
-                                                drop_cnt,
-                                                [bx as f64 + 0.5, by as f64 + 0.25, bz as f64 + 0.5],
-                                            );
+                                            let dp_drops = sky_inventory::datapack::active_datapack()
+                                                .and_then(|dp| {
+                                                    dp.evaluate_block_drops(
+                                                        br.name,
+                                                        None,
+                                                        false,
+                                                        0,
+                                                        (bx as u64).wrapping_mul(31)
+                                                            ^ (by as u64).wrapping_mul(17)
+                                                            ^ (bz as u64),
+                                                    )
+                                                });
+                                            let (drop_item, drop_cnt) = if let Some(mut list) =
+                                                dp_drops
+                                                && !list.is_empty()
+                                            {
+                                                let first = list.remove(0);
+                                                (first.item_id, first.count)
+                                            } else {
+                                                block_survival_drop(br.name).unwrap_or_default()
+                                            };
+                                            if drop_item > 0 && drop_cnt > 0 {
+                                                let drop_eid = state
+                                                    .next_entity_id
+                                                    .fetch_add(1, Ordering::Relaxed);
+                                                let drop = state.world.spawn_item_drop(
+                                                    drop_eid,
+                                                    drop_item,
+                                                    drop_cnt,
+                                                    [
+                                                        bx as f64 + 0.5,
+                                                        by as f64 + 0.25,
+                                                        bz as f64 + 0.5,
+                                                    ],
+                                                );
                                             state.world.broadcast_all(
                                                 s2c::ADD_ENTITY,
                                                 encode_add_entity(
@@ -2444,6 +2572,7 @@ async fn handle_play(
                                                     ),
                                                 )
                                                 .await?;
+                                            }
                                             }
                                         }
 
@@ -2829,6 +2958,46 @@ async fn handle_play(
                                 );
                             }
                         }
+                    }
+                    c2s::PLACE_RECIPE => {
+                        let mut r = PacketReader::new(&payload);
+                        let (cid, recipe_id, use_max) = decode_place_recipe(&mut r)?;
+                        if let Some((snap, inv_after)) =
+                            state
+                                .world
+                                .apply_place_recipe(entity_id, cid, recipe_id, use_max)
+                        {
+                            let wire_slots: Vec<(u32, u8, u16)> = snap
+                                .slots
+                                .iter()
+                                .map(|s| (s.item_id, s.count, s.damage))
+                                .collect();
+                            conn.send_packet(
+                                s2c::CONTAINER_SET_CONTENT,
+                                &encode_container_set_content(
+                                    snap.container_id,
+                                    snap.state_id,
+                                    &wire_slots,
+                                    (0, 0, 0),
+                                ),
+                            )
+                            .await?;
+                            sync_player_inventory(conn, &inv_after).await?;
+                        } else if let Some(display) = recipe_display_by_id(recipe_id) {
+                            conn.send_packet(
+                                s2c::PLACE_GHOST_RECIPE,
+                                &encode_place_ghost_recipe(cid, &display),
+                            )
+                            .await?;
+                        }
+                    }
+                    c2s::RECIPE_BOOK_CHANGE_SETTINGS => {
+                        let mut r = PacketReader::new(&payload);
+                        let _ = decode_recipe_book_change_settings(&mut r)?;
+                    }
+                    c2s::RECIPE_BOOK_SEEN_RECIPE => {
+                        let mut r = PacketReader::new(&payload);
+                        let _ = decode_recipe_book_seen_recipe(&mut r)?;
                     }
                     c2s::CHAT => {
                         let mut r = PacketReader::new(&payload);

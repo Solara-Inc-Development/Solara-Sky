@@ -1030,7 +1030,13 @@ impl LiveWorld {
             let mut fguard = self.furnaces.write().expect("furnaces lock");
             let mut finished_positions = HashSet::new();
             for (&fpos, furnace) in fguard.iter_mut() {
-                if furnace.tick_smelt() {
+                if furnace.tick_smelt_with_resolver(|input_id| {
+                    sky_inventory::datapack::active_datapack()
+                        .and_then(|dp| {
+                            dp.match_smelting(sky_inventory::SmeltStationKind::Furnace, input_id)
+                        })
+                        .map(|(s, _, _)| s.item_id)
+                }) {
                     finished_positions.insert(fpos);
                 }
             }
@@ -1381,5 +1387,137 @@ impl LiveWorld {
         })
         .await
         .context("join Anvil save worker")?
+    }
+
+    /// Auto-fills an open `2x2` or `3x3` crafting grid from the player's inventory for `c2s::PLACE_RECIPE`.
+    pub fn apply_place_recipe(
+        &self,
+        entity_id: i32,
+        container_id: i32,
+        recipe_id: u32,
+        use_max: bool,
+    ) -> Option<(OpenedContainerSnapshot, PlayerInventory)> {
+        let dp = sky_inventory::datapack::active_datapack()?;
+        let recipe = dp.recipe_by_id(recipe_id)?;
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&entity_id)?;
+        if p.container.container_id != container_id {
+            return None;
+        }
+        let grid_side = match p.container.menu {
+            MenuKind::Player => 2usize,
+            MenuKind::Crafting => 3usize,
+            _ => return None,
+        };
+
+        // Return any existing items in the crafting grid back to the player's inventory first.
+        for g in &mut p.container.craft_grid {
+            if !g.is_empty() {
+                let rem = p.inventory.insert(*g);
+                *g = rem;
+            }
+        }
+        if p.container.craft_grid.iter().any(|s| !s.is_empty()) {
+            return None;
+        }
+
+        let mut target_slots: Vec<Vec<u32>> = vec![Vec::new(); grid_side * grid_side];
+        match &recipe.kind {
+            sky_inventory::RuntimeRecipeKind::CraftingShaped {
+                width,
+                height,
+                slots,
+            } => {
+                if (*width as usize) > grid_side || (*height as usize) > grid_side {
+                    return None;
+                }
+                for y in 0..(*height as usize) {
+                    for x in 0..(*width as usize) {
+                        target_slots[y * grid_side + x] = slots[y * (*width as usize) + x].clone();
+                    }
+                }
+            }
+            sky_inventory::RuntimeRecipeKind::CraftingShapeless { ingredients } => {
+                if ingredients.len() > grid_side * grid_side {
+                    return None;
+                }
+                for (i, ing) in ingredients.iter().enumerate() {
+                    target_slots[i] = ing.clone();
+                }
+            }
+            _ => return None,
+        }
+
+        let rounds = if use_max { 64 } else { 1 };
+        let mut filled_any = false;
+        for _ in 0..rounds {
+            // Check if we can fill one complete set of ingredients.
+            let mut picks: Vec<Option<(usize, u32)>> = Vec::with_capacity(target_slots.len());
+            let mut temp_counts = [0u8; 36];
+            for (i, st) in p.inventory.main.iter().enumerate() {
+                temp_counts[i] = st.count;
+            }
+            let mut ok = true;
+            for req in &target_slots {
+                if req.is_empty() {
+                    picks.push(None);
+                    continue;
+                }
+                if let Some((slot_idx, st)) =
+                    p.inventory.main.iter().enumerate().find(|(idx, s)| {
+                        !s.is_empty() && temp_counts[*idx] > 0 && req.contains(&s.item_id)
+                    })
+                {
+                    temp_counts[slot_idx] -= 1;
+                    picks.push(Some((slot_idx, st.item_id)));
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+            for (grid_idx, pick) in picks.into_iter().enumerate() {
+                if let Some((inv_slot, item_id)) = pick {
+                    p.inventory.main[inv_slot].count -= 1;
+                    if p.inventory.main[inv_slot].count == 0 {
+                        p.inventory.main[inv_slot] = ItemStack::EMPTY;
+                    }
+                    if p.container.craft_grid[grid_idx].is_empty() {
+                        p.container.craft_grid[grid_idx] = ItemStack::new(item_id, 1);
+                    } else if p.container.craft_grid[grid_idx].item_id == item_id
+                        && p.container.craft_grid[grid_idx].count < 64
+                    {
+                        p.container.craft_grid[grid_idx].count += 1;
+                    }
+                    filled_any = true;
+                }
+            }
+        }
+        if !filled_any {
+            return None;
+        }
+
+        p.container.state_id += 1;
+        let view = sky_inventory::WindowSlotView {
+            menu: p.container.menu,
+            player_inv: &mut p.inventory,
+            container_slots: &mut [],
+            craft_grid: &mut p.container.craft_grid,
+            carried: &mut p.container.carried,
+            drag_slots: &mut p.container.drag_slots,
+            drag_button: &mut p.container.drag_button,
+        };
+        let total = view.menu.total_slots();
+        let slots: Vec<ItemStack> = (0..total).map(|i| view.get_slot(i)).collect();
+        let snap = OpenedContainerSnapshot {
+            container_id: p.container.container_id,
+            state_id: p.container.state_id,
+            menu: p.container.menu,
+            slots,
+            furnace_data: None,
+        };
+        Some((snap, p.inventory.clone()))
     }
 }

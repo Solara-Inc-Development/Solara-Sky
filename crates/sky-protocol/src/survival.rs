@@ -419,6 +419,238 @@ pub fn encode_sound_effect(
     w.into_inner()
 }
 
+/// Vanilla `RecipeBookType` enum order in MC `26.3` (`777`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipeBookType {
+    Crafting = 0,
+    Furnace = 1,
+    BlastFurnace = 2,
+    Smoker = 3,
+}
+
+impl RecipeBookType {
+    pub fn from_varint(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Crafting),
+            1 => Some(Self::Furnace),
+            2 => Some(Self::BlastFurnace),
+            3 => Some(Self::Smoker),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RecipeBookSettings {
+    pub crafting_open: bool,
+    pub crafting_filtering: bool,
+    pub furnace_open: bool,
+    pub furnace_filtering: bool,
+    pub blast_furnace_open: bool,
+    pub blast_furnace_filtering: bool,
+    pub smoker_open: bool,
+    pub smoker_filtering: bool,
+}
+
+/// Subset of MC `26.3` `Registries.SLOT_DISPLAY` IDs (`empty=0`, `any_fuel=1`, `item=4`, `tag=6`, `composite=10`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotDisplay {
+    Empty,
+    AnyFuel,
+    Item(u32),
+    Tag(String),
+    Composite(Vec<SlotDisplay>),
+}
+
+impl SlotDisplay {
+    pub fn write(&self, w: &mut PacketWriter) {
+        match self {
+            SlotDisplay::Empty => w.write_varint(0),
+            SlotDisplay::AnyFuel => w.write_varint(1),
+            SlotDisplay::Item(item_id) => {
+                w.write_varint(4);
+                w.write_varint(*item_id as i32);
+            }
+            SlotDisplay::Tag(tag) => {
+                w.write_varint(6);
+                w.write_string(tag);
+            }
+            SlotDisplay::Composite(items) => {
+                w.write_varint(10);
+                w.write_varint(items.len() as i32);
+                for it in items {
+                    it.write(w);
+                }
+            }
+        }
+    }
+}
+
+/// Subset of MC `26.3` `Registries.RECIPE_DISPLAY` (`crafting_shapeless=0`, `crafting_shaped=1`, `furnace=2`).
+#[derive(Debug, Clone)]
+pub enum RecipeDisplay {
+    CraftingShapeless {
+        ingredients: Vec<SlotDisplay>,
+        result: SlotDisplay,
+        crafting_station: SlotDisplay,
+    },
+    CraftingShaped {
+        width: u8,
+        height: u8,
+        ingredients: Vec<SlotDisplay>,
+        result: SlotDisplay,
+        crafting_station: SlotDisplay,
+    },
+    Furnace {
+        ingredient: SlotDisplay,
+        fuel: SlotDisplay,
+        result: SlotDisplay,
+        crafting_station: SlotDisplay,
+        duration: i32,
+        experience: f32,
+    },
+}
+
+impl RecipeDisplay {
+    pub fn write(&self, w: &mut PacketWriter) {
+        match self {
+            RecipeDisplay::CraftingShapeless {
+                ingredients,
+                result,
+                crafting_station,
+            } => {
+                w.write_varint(0);
+                w.write_varint(ingredients.len() as i32);
+                for ing in ingredients {
+                    ing.write(w);
+                }
+                result.write(w);
+                crafting_station.write(w);
+            }
+            RecipeDisplay::CraftingShaped {
+                width,
+                height,
+                ingredients,
+                result,
+                crafting_station,
+            } => {
+                w.write_varint(1);
+                w.write_varint(*width as i32);
+                w.write_varint(*height as i32);
+                w.write_varint(ingredients.len() as i32);
+                for ing in ingredients {
+                    ing.write(w);
+                }
+                result.write(w);
+                crafting_station.write(w);
+            }
+            RecipeDisplay::Furnace {
+                ingredient,
+                fuel,
+                result,
+                crafting_station,
+                duration,
+                experience,
+            } => {
+                w.write_varint(2);
+                ingredient.write(w);
+                fuel.write(w);
+                result.write(w);
+                crafting_station.write(w);
+                w.write_varint(*duration);
+                w.write_f32(*experience);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RecipeBookAddEntry {
+    pub id: u32,
+    pub display: RecipeDisplay,
+    pub group: Option<u32>,
+    pub category_id: u32,
+    pub flags: u8,
+}
+
+/// Encodes `ClientboundRecipeBookSettingsPacket` (`0x4D` — 8 booleans).
+pub fn encode_recipe_book_settings(settings: &RecipeBookSettings) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(8);
+    w.write_bool(settings.crafting_open);
+    w.write_bool(settings.crafting_filtering);
+    w.write_bool(settings.furnace_open);
+    w.write_bool(settings.furnace_filtering);
+    w.write_bool(settings.blast_furnace_open);
+    w.write_bool(settings.blast_furnace_filtering);
+    w.write_bool(settings.smoker_open);
+    w.write_bool(settings.smoker_filtering);
+    w.into_inner()
+}
+
+/// Encodes `ClientboundRecipeBookAddPacket` (`0x4B`).
+pub fn encode_recipe_book_add(entries: &[RecipeBookAddEntry], replace: bool) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(64 + entries.len() * 32);
+    w.write_varint(entries.len() as i32);
+    for entry in entries {
+        w.write_varint(entry.id as i32);
+        entry.display.write(&mut w);
+        match entry.group {
+            Some(g) => {
+                w.write_bool(true);
+                w.write_varint(g as i32);
+            }
+            None => w.write_bool(false),
+        }
+        w.write_varint(entry.category_id as i32);
+        w.write_bool(false); // Optional<List<Ingredient>> crafting_requirements
+        w.write_u8(entry.flags);
+    }
+    w.write_bool(replace);
+    w.into_inner()
+}
+
+/// Encodes `ClientboundRecipeBookRemovePacket` (`0x4C`).
+pub fn encode_recipe_book_remove(ids: &[u32]) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(8 + ids.len() * 4);
+    w.write_varint(ids.len() as i32);
+    for id in ids {
+        w.write_varint(*id as i32);
+    }
+    w.into_inner()
+}
+
+/// Encodes `ClientboundPlaceGhostRecipePacket` (`0x40`).
+pub fn encode_place_ghost_recipe(container_id: i32, display: &RecipeDisplay) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(64);
+    w.write_varint(container_id);
+    display.write(&mut w);
+    w.into_inner()
+}
+
+/// Decodes `ServerboundPlaceRecipePacket` (`0x27`: `containerId: VarInt, recipeId: VarInt, useMaxItems: bool`).
+pub fn decode_place_recipe(r: &mut PacketReader<'_>) -> ProtocolResult<(i32, u32, bool)> {
+    let container_id = r.read_varint()?;
+    let recipe_id = r.read_varint()?.max(0) as u32;
+    let use_max = r.read_bool()?;
+    Ok((container_id, recipe_id, use_max))
+}
+
+/// Decodes `ServerboundRecipeBookChangeSettingsPacket` (`0x2F`: `bookType: VarInt, isOpen: bool, isFiltering: bool`).
+pub fn decode_recipe_book_change_settings(
+    r: &mut PacketReader<'_>,
+) -> ProtocolResult<(RecipeBookType, bool, bool)> {
+    let raw_type = r.read_varint()?;
+    let book_type = RecipeBookType::from_varint(raw_type).unwrap_or(RecipeBookType::Crafting);
+    let is_open = r.read_bool()?;
+    let is_filtering = r.read_bool()?;
+    Ok((book_type, is_open, is_filtering))
+}
+
+/// Decodes `ServerboundRecipeBookSeenRecipePacket` (`0x30`: `recipeId: VarInt`).
+pub fn decode_recipe_book_seen_recipe(r: &mut PacketReader<'_>) -> ProtocolResult<u32> {
+    Ok(r.read_varint()?.max(0) as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +732,30 @@ mod tests {
         assert_eq!(clk.container_id, 3);
         assert_eq!(clk.state_id, 7);
         assert_eq!(clk.slot_num, 1);
+
+        // Phase 13: Recipe Book codecs
+        let rbs = encode_recipe_book_settings(&RecipeBookSettings {
+            crafting_open: true,
+            ..Default::default()
+        });
+        assert_eq!(rbs, vec![1, 0, 0, 0, 0, 0, 0, 0]);
+        let rba = encode_recipe_book_add(
+            &[RecipeBookAddEntry {
+                id: 7,
+                display: RecipeDisplay::CraftingShapeless {
+                    ingredients: vec![SlotDisplay::Item(100)],
+                    result: SlotDisplay::Item(200),
+                    crafting_station: SlotDisplay::Item(300),
+                },
+                group: None,
+                category_id: 3,
+                flags: 0x03,
+            }],
+            true,
+        );
+        let mut rbar = PacketReader::new(&rba);
+        assert_eq!(rbar.read_varint().unwrap(), 1);
+        assert_eq!(rbar.read_varint().unwrap(), 7);
+        assert_eq!(rbar.read_varint().unwrap(), 0); // crafting_shapeless
     }
 }

@@ -52,6 +52,14 @@ impl FurnaceBlockEntity {
 
     /// Steps the furnace by 1 server tick (`50 ms`). Returns `true` when an item finishes smelting.
     pub fn tick_smelt(&mut self) -> bool {
+        self.tick_smelt_with_resolver(smelt_output_for)
+    }
+
+    /// Steps the furnace by 1 server tick using a custom runtime output resolver.
+    pub fn tick_smelt_with_resolver<F>(&mut self, resolve_output: F) -> bool
+    where
+        F: FnOnce(u32) -> Option<u32>,
+    {
         if self.burn_ticks_left > 0 {
             self.burn_ticks_left -= 1;
             if self.burn_ticks_left == 0 {
@@ -60,7 +68,9 @@ impl FurnaceBlockEntity {
         }
 
         let Some(target_out) = (!self.input.is_empty())
-            .then(|| smelt_output_for(self.input.item_id))
+            .then(|| {
+                resolve_output(self.input.item_id).or_else(|| smelt_output_for(self.input.item_id))
+            })
             .flatten()
         else {
             self.cook_progress_ticks = 0;

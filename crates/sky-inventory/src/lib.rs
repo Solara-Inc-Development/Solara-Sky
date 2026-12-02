@@ -1,11 +1,13 @@
 //! Player inventories, item stacks, and survival crafting recipes for Solara-Sky.
 
 pub mod container;
+pub mod datapack;
 pub mod item_stack;
 pub mod player_inventory;
 pub mod recipes;
 
 pub use container::{ClickMode, MenuKind, WindowSlotView, match_crafting_grid};
+pub use datapack::{RuntimeDataPack, RuntimeRecipe, RuntimeRecipeKind, SmeltStationKind};
 pub use item_stack::{ItemStack, ToolCategory, ToolTier};
 pub use player_inventory::PlayerInventory;
 
@@ -111,5 +113,68 @@ mod tests {
             .expect("table in player inv");
         view.apply_click(table_slot as i16, 0, ClickMode::QuickMove);
         assert_eq!(view.get_slot(0), ItemStack::new(item_id::CRAFTING_TABLE, 1));
+    }
+
+    #[test]
+    fn runtime_datapack_loads_recipes_tags_and_block_loot_tables() {
+        let dir = std::env::temp_dir().join(format!("solara-sky-dp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data/minecraft/tags/item")).expect("mkdir tags");
+        std::fs::create_dir_all(dir.join("data/minecraft/recipe")).expect("mkdir recipes");
+        std::fs::create_dir_all(dir.join("data/minecraft/loot_table/blocks")).expect("mkdir loot");
+
+        std::fs::write(
+            dir.join("data/minecraft/tags/item/planks.json"),
+            r#"{"values": ["minecraft:oak_planks", "minecraft:birch_planks"]}"#,
+        )
+        .expect("write tag");
+        std::fs::write(
+            dir.join("data/minecraft/recipe/birch_chest.json"),
+            r####"{"type":"minecraft:crafting_shaped","category":"misc","pattern":["###","# #","###"],"key":{"#":"#minecraft:planks"},"result":{"id":"minecraft:chest","count":1}}"####,
+        )
+        .expect("write shaped");
+        std::fs::write(
+            dir.join("data/minecraft/recipe/smelt_copper.json"),
+            r#"{"type":"minecraft:smelting","category":"misc","ingredient":"minecraft:raw_copper","result":{"id":"minecraft:copper_ingot"},"experience":0.7,"cookingtime":200}"#,
+        )
+        .expect("write smelt");
+        std::fs::write(
+            dir.join("data/minecraft/loot_table/blocks/stone.json"),
+            r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[{"type":"minecraft:alternatives","children":[{"type":"minecraft:item","name":"minecraft:stone","conditions":[{"condition":"minecraft:match_tool","predicate":{"predicates":{"minecraft:enchantments":[{"enchantments":"minecraft:silk_touch"}]}}}]},{"type":"minecraft:item","name":"minecraft:cobblestone"}]}]}]}"#,
+        )
+        .expect("write loot");
+
+        let dp = RuntimeDataPack::load_from_path(&dir).expect("load datapack");
+        assert!(dp.from_external_data);
+        assert_eq!(dp.recipes.len(), 2);
+
+        // 3x3 ring of birch_planks (resolved via #minecraft:planks tag) crafts a chest!
+        let mut grid = [ItemStack::EMPTY; 9];
+        for (i, slot) in grid.iter_mut().enumerate() {
+            if i != 4 {
+                *slot = ItemStack::new(item_id::BIRCH_PLANKS, 1);
+            }
+        }
+        assert_eq!(
+            dp.match_crafting_grid(&grid, 3, 3),
+            Some(ItemStack::new(item_id::CHEST, 1))
+        );
+
+        let smelted = dp
+            .match_smelting(SmeltStationKind::Furnace, item_id::RAW_COPPER)
+            .expect("copper smelting");
+        assert_eq!(smelted.0, ItemStack::new(item_id::COPPER_INGOT, 1));
+        assert_eq!(smelted.1, 200);
+
+        let no_silk = dp
+            .evaluate_block_drops("minecraft:stone", None, false, 0, 42)
+            .expect("stone loot");
+        assert_eq!(no_silk, vec![ItemStack::new(item_id::COBBLESTONE, 1)]);
+        let with_silk = dp
+            .evaluate_block_drops("minecraft:stone", None, true, 0, 42)
+            .expect("stone silk");
+        assert_eq!(with_silk, vec![ItemStack::new(item_id::STONE, 1)]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
