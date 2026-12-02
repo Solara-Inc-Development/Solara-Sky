@@ -8,9 +8,9 @@ use sky_protocol::config_play::{encode_block_update, encode_system_chat};
 use sky_protocol::entities::{encode_add_entity, encode_remove_entities, encode_teleport_entity};
 use sky_protocol::generated_packets;
 use sky_protocol::survival::{
-    encode_block_destruction, encode_hurt_animation, encode_remove_mob_effect,
-    encode_set_experience, encode_set_health, encode_set_player_inventory_slot_damaged,
-    encode_set_time_26_3, encode_take_item_entity,
+    encode_block_destruction, encode_container_set_data, encode_container_set_slot,
+    encode_hurt_animation, encode_remove_mob_effect, encode_set_experience, encode_set_health,
+    encode_set_player_inventory_slot_damaged, encode_set_time_26_3, encode_take_item_entity,
 };
 use sky_world::terrain::worker_threads;
 use sky_world::{ChunkPos, OVERWORLD_MIN_Y, generated_blocks};
@@ -374,6 +374,27 @@ pub fn run_parallel_region_tick(
             generated_packets::play::clientbound::BLOCK_DESTRUCTION,
             encode_block_destruction(breaker_id, pos, stage),
         );
+    }
+    for fu in outcome.furnace_updates {
+        for (idx, st) in fu.slots.iter().enumerate() {
+            state.world.send_direct(
+                fu.player_id,
+                generated_packets::play::clientbound::CONTAINER_SET_SLOT,
+                encode_container_set_slot(
+                    fu.container_id,
+                    fu.state_id,
+                    idx as i16,
+                    (st.item_id, st.count, st.damage),
+                ),
+            );
+        }
+        for (prop_id, val) in fu.data.iter().enumerate() {
+            state.world.send_direct(
+                fu.player_id,
+                generated_packets::play::clientbound::CONTAINER_SET_DATA,
+                encode_container_set_data(fu.container_id, prop_id as i16, *val),
+            );
+        }
     }
     for (drop_id, collector_id, picked_count, inv) in outcome.picked_up_items {
         state.world.broadcast_all(

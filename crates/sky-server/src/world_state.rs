@@ -1,10 +1,10 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use rayon::prelude::*;
-use sky_block_entity::{ChestBlockEntity, FurnaceBlockEntity};
+use sky_block_entity::{COOK_DURATION_TICKS, ChestBlockEntity, FurnaceBlockEntity};
 use sky_effects::PlayerEffects;
 use sky_entity::{MobKind, PlayerVitals, WorldItemDrop, WorldMob, compute_melee_knockback};
-use sky_inventory::{ItemStack, PlayerInventory};
+use sky_inventory::{ClickMode, ItemStack, MenuKind, PlayerInventory, WindowSlotView};
 use sky_projectile::WorldArrow;
 use sky_protocol::config_play::GameMode;
 use sky_protocol::packets::ProfileProperty;
@@ -51,6 +51,33 @@ pub struct ActiveMining {
 }
 
 #[derive(Debug, Clone)]
+pub struct OpenContainerState {
+    pub container_id: i32,
+    pub state_id: i32,
+    pub menu: MenuKind,
+    pub block_pos: Option<(i32, i32, i32)>,
+    pub craft_grid: [ItemStack; 9],
+    pub carried: ItemStack,
+    pub drag_slots: Vec<usize>,
+    pub drag_button: u8,
+}
+
+impl Default for OpenContainerState {
+    fn default() -> Self {
+        Self {
+            container_id: 0,
+            state_id: 1,
+            menu: MenuKind::Player,
+            block_pos: None,
+            craft_grid: [ItemStack::EMPTY; 9],
+            carried: ItemStack::EMPTY,
+            drag_slots: Vec::new(),
+            drag_button: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ConnectedPlayer {
     pub entity_id: i32,
     pub username: String,
@@ -63,11 +90,31 @@ pub struct ConnectedPlayer {
     pub sneaking: bool,
     pub sprinting: bool,
     pub active_mining: Option<ActiveMining>,
+    pub container: OpenContainerState,
+    pub next_window_id: i32,
     pub game_mode: GameMode,
     pub vitals: PlayerVitals,
     pub inventory: PlayerInventory,
     pub effects: PlayerEffects,
     pub bed_spawn: Option<[f64; 3]>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FurnaceSyncUpdate {
+    pub player_id: i32,
+    pub container_id: i32,
+    pub state_id: i32,
+    pub slots: [ItemStack; 3],
+    pub data: [i16; 4],
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenedContainerSnapshot {
+    pub container_id: i32,
+    pub state_id: i32,
+    pub menu: MenuKind,
+    pub slots: Vec<ItemStack>,
+    pub furnace_data: Option<[i16; 4]>,
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +128,7 @@ pub struct WorldTickOutcome {
     pub zombie_hits: Vec<(ConnectedPlayer, f32)>,
     pub slot_updates: Vec<(i32, usize, ItemStack)>,
     pub crack_updates: Vec<(i32, (i32, i32, i32), u8)>,
+    pub furnace_updates: Vec<FurnaceSyncUpdate>,
     pub picked_up_items: Vec<(i32, i32, u8, PlayerInventory)>,
     pub despawned_items: Vec<i32>,
 }
@@ -656,6 +704,251 @@ impl LiveWorld {
         guard.get_mut(&entity_id).map(f)
     }
 
+    /// Opens a server-authoritative container window (`Crafting`, `Chest`, `Furnace`, `Smoker`, `BlastFurnace`).
+    pub fn open_container_window(
+        &self,
+        entity_id: i32,
+        menu: MenuKind,
+        block_pos: (i32, i32, i32),
+    ) -> Option<OpenedContainerSnapshot> {
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&entity_id)?;
+        let cid = p.next_window_id.clamp(1, 100);
+        p.next_window_id = if cid >= 100 { 1 } else { cid + 1 };
+        p.container = OpenContainerState {
+            container_id: cid,
+            state_id: p.container.state_id.wrapping_add(1).max(1),
+            menu,
+            block_pos: Some(block_pos),
+            craft_grid: [ItemStack::EMPTY; 9],
+            carried: ItemStack::EMPTY,
+            drag_slots: Vec::new(),
+            drag_button: 0,
+        };
+        let state_id = p.container.state_id;
+        match menu {
+            MenuKind::Chest => {
+                let mut cguard = self.chests.write().expect("chests lock");
+                let chest = cguard.entry(block_pos).or_default();
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut chest.slots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                })
+            }
+            MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
+                let mut fguard = self.furnaces.write().expect("furnaces lock");
+                let furnace = fguard.entry(block_pos).or_default();
+                let mut fslots = [furnace.input, furnace.fuel, furnace.output];
+                let fdata = [
+                    furnace.burn_ticks_left as i16,
+                    furnace.burn_max_ticks as i16,
+                    furnace.cook_progress_ticks as i16,
+                    COOK_DURATION_TICKS as i16,
+                ];
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut fslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: Some(fdata),
+                })
+            }
+            _ => {
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut [],
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                })
+            }
+        }
+    }
+
+    /// Executes `c2s::CONTAINER_CLICK` (`0x12`) with server-authoritative `state_id` tracking.
+    /// Returns `(new_state_id, snapshot_slots, carried_item, dropped_items)`.
+    pub fn apply_player_container_click(
+        &self,
+        entity_id: i32,
+        container_id: i32,
+        slot_num: i16,
+        button_num: i8,
+        mode: ClickMode,
+    ) -> Option<(i32, Vec<ItemStack>, ItemStack, Vec<ItemStack>)> {
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&entity_id)?;
+        if p.container.container_id != container_id {
+            // Resync current open container if client clicked stale container_id
+            return None;
+        }
+        p.container.state_id = p.container.state_id.wrapping_add(1).max(1);
+        let new_state_id = p.container.state_id;
+        let menu = p.container.menu;
+        let bpos = p.container.block_pos;
+
+        let drops = match menu {
+            MenuKind::Chest => {
+                let pos = bpos?;
+                let mut cguard = self.chests.write().expect("chests lock");
+                let chest = cguard.entry(pos).or_default();
+                let mut view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut chest.slots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                view.apply_click(slot_num, button_num, mode)
+            }
+            MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
+                let pos = bpos?;
+                let mut fguard = self.furnaces.write().expect("furnaces lock");
+                let furnace = fguard.entry(pos).or_default();
+                let mut fslots = [furnace.input, furnace.fuel, furnace.output];
+                let drops = {
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut fslots,
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                };
+                furnace.input = fslots[0];
+                furnace.fuel = fslots[1];
+                furnace.output = fslots[2];
+                drops
+            }
+            _ => {
+                let mut view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut [],
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                view.apply_click(slot_num, button_num, mode)
+            }
+        };
+
+        let snapshot = match menu {
+            MenuKind::Chest => {
+                let pos = bpos?;
+                let mut cguard = self.chests.write().expect("chests lock");
+                let chest = cguard.entry(pos).or_default();
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut chest.slots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
+                let pos = bpos?;
+                let mut fguard = self.furnaces.write().expect("furnaces lock");
+                let furnace = fguard.entry(pos).or_default();
+                let mut fslots = [furnace.input, furnace.fuel, furnace.output];
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut fslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            _ => WindowSlotView {
+                menu,
+                player_inv: &mut p.inventory,
+                container_slots: &mut [],
+                craft_grid: &mut p.container.craft_grid,
+                carried: &mut p.container.carried,
+                drag_slots: &mut p.container.drag_slots,
+                drag_button: &mut p.container.drag_button,
+            }
+            .snapshot_all_slots(),
+        };
+
+        Some((new_state_id, snapshot, p.container.carried, drops))
+    }
+
+    /// Closes any open container window (`c2s::CONTAINER_CLOSE`), returning craft-grid / cursor items
+    /// to player inventory (and returning any overflow items to drop in the world).
+    pub fn close_player_container(
+        &self,
+        entity_id: i32,
+    ) -> (Vec<ItemStack>, Option<PlayerInventory>) {
+        let mut pguard = self.players.write().expect("players lock");
+        let Some(p) = pguard.get_mut(&entity_id) else {
+            return (Vec::new(), None);
+        };
+        let mut overflow = Vec::new();
+        for st in &mut p.container.craft_grid {
+            if !st.is_empty() {
+                let rem = p.inventory.insert(*st);
+                if !rem.is_empty() {
+                    overflow.push(rem);
+                }
+                *st = ItemStack::EMPTY;
+            }
+        }
+        if !p.container.carried.is_empty() {
+            let rem = p.inventory.insert(p.container.carried);
+            if !rem.is_empty() {
+                overflow.push(rem);
+            }
+            p.container.carried = ItemStack::EMPTY;
+        }
+        p.container.container_id = 0;
+        p.container.menu = MenuKind::Player;
+        p.container.block_pos = None;
+        p.container.drag_slots.clear();
+        (overflow, Some(p.inventory.clone()))
+    }
+
     /// Applies melee damage & knockback against a `WorldMob`. Returns `(mob, hurt_yaw_deg, died)`.
     pub fn attack_mob(
         &self,
@@ -732,11 +1025,39 @@ impl LiveWorld {
                 .collect()
         };
 
-        // Tick active furnaces (smelting raw iron, sand, cobblestone, meats)
+        // Tick active furnaces (smelting raw iron, sand, cobblestone, meats) & sync open viewers
         {
             let mut fguard = self.furnaces.write().expect("furnaces lock");
-            for furnace in fguard.values_mut() {
-                let _ = furnace.tick_smelt();
+            let mut finished_positions = HashSet::new();
+            for (&fpos, furnace) in fguard.iter_mut() {
+                if furnace.tick_smelt() {
+                    finished_positions.insert(fpos);
+                }
+            }
+            let pguard = self.players.read().expect("players lock");
+            for p in pguard.values() {
+                if matches!(
+                    p.container.menu,
+                    MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace
+                ) && let Some(bpos) = p.container.block_pos
+                    && let Some(f) = fguard.get(&bpos)
+                    && (f.burn_ticks_left > 0
+                        || f.cook_progress_ticks > 0
+                        || finished_positions.contains(&bpos))
+                {
+                    out.furnace_updates.push(FurnaceSyncUpdate {
+                        player_id: p.entity_id,
+                        container_id: p.container.container_id,
+                        state_id: p.container.state_id,
+                        slots: [f.input, f.fuel, f.output],
+                        data: [
+                            f.burn_ticks_left as i16,
+                            f.burn_max_ticks as i16,
+                            f.cook_progress_ticks as i16,
+                            COOK_DURATION_TICKS as i16,
+                        ],
+                    });
+                }
             }
         }
 

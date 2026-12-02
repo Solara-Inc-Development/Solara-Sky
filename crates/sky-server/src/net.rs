@@ -1,7 +1,9 @@
 use crate::admin::AccessControl;
 use crate::config::{ProxyMode, ServerProperties, SkyConfig};
 use crate::tick::TickProfiler;
-use crate::world_state::{ActiveMining, BroadcastEvent, ConnectedPlayer, LiveWorld, WORLD_SEED};
+use crate::world_state::{
+    ActiveMining, BroadcastEvent, ConnectedPlayer, LiveWorld, OpenContainerState, WORLD_SEED,
+};
 use anyhow::{Context, Result, bail};
 use rand::RngCore;
 use rsa::pkcs8::EncodePublicKey;
@@ -17,7 +19,7 @@ use sky_data::generated_items::id as item_id;
 use sky_effects::{PlayerEffects, effect_id_from_name};
 use sky_entity::{MobKind, PlayerVitals, WorldItemDrop, block_survival_drop};
 use sky_inventory::recipes::CORE_RECIPES;
-use sky_inventory::{ItemStack, PlayerInventory, ToolCategory, ToolTier};
+use sky_inventory::{ClickMode, ItemStack, MenuKind, PlayerInventory, ToolCategory, ToolTier};
 use sky_projectile::WorldArrow;
 use sky_protocol::buf::{PacketReader, PacketWriter};
 use sky_protocol::config_play::{
@@ -44,10 +46,12 @@ use sky_protocol::packets::{
 };
 use sky_protocol::survival::{
     CLIENT_CMD_PERFORM_RESPAWN, PlayerInputFlags, decode_attack_entity, decode_client_command,
-    decode_command_suggestion, decode_use_item_rot, encode_animate, encode_block_destruction,
-    encode_command_suggestions, encode_hurt_animation, encode_level_event,
-    encode_remove_mob_effect, encode_respawn, encode_set_experience, encode_set_health,
-    encode_set_player_inventory_slot_damaged, encode_set_time_26_3, encode_update_mob_effect,
+    decode_command_suggestion, decode_container_click, decode_container_close, decode_use_item_rot,
+    encode_animate, encode_block_destruction, encode_command_suggestions,
+    encode_container_set_content, encode_container_set_data, encode_hurt_animation,
+    encode_level_event, encode_open_screen, encode_remove_mob_effect, encode_respawn,
+    encode_set_experience, encode_set_health, encode_set_player_inventory_slot_damaged,
+    encode_set_time_26_3, encode_update_mob_effect,
 };
 use sky_protocol::velocity::{
     VELOCITY_MAX_SUPPORTED_VERSION, VELOCITY_PLAYER_INFO_CHANNEL, verify_velocity_player_info,
@@ -1431,6 +1435,8 @@ async fn handle_play(
         sneaking: false,
         sprinting: false,
         active_mining: None,
+        container: OpenContainerState::default(),
+        next_window_id: 1,
         game_mode,
         vitals: PlayerVitals::new_full(spawn_pos[1]),
         inventory: starter_inv.clone(),
@@ -2502,25 +2508,60 @@ async fn handle_play(
                                 .world
                                 .mutate_player(entity_id, |p| p.sneaking)
                                 .unwrap_or(false);
-                            if !is_sneaking && clicked_name == "minecraft:chest" {
-                                if let Some((msg, inv)) =
-                                    state.world.interact_chest(entity_id, use_pkt.pos, held_slot)
-                                {
-                                    sync_player_inventory(conn, &inv).await?;
-                                    send_chat(conn, &msg).await?;
+                            let open_menu = if !is_sneaking {
+                                match clicked_name {
+                                    "minecraft:crafting_table" => Some(MenuKind::Crafting),
+                                    "minecraft:chest" => Some(MenuKind::Chest),
+                                    "minecraft:furnace" => Some(MenuKind::Furnace),
+                                    "minecraft:smoker" => Some(MenuKind::Smoker),
+                                    "minecraft:blast_furnace" => Some(MenuKind::BlastFurnace),
+                                    _ => None,
                                 }
-                                conn.send_packet(
-                                    s2c::BLOCK_CHANGED_ACK,
-                                    &encode_block_changed_ack(use_pkt.sequence),
-                                )
-                                .await?;
-                                continue;
-                            } else if !is_sneaking && clicked_name == "minecraft:furnace" {
-                                if let Some((msg, inv)) =
-                                    state.world.interact_furnace(entity_id, use_pkt.pos, held_slot)
+                            } else {
+                                None
+                            };
+                            if let Some(menu) = open_menu {
+                                if let Some(snap) =
+                                    state.world.open_container_window(entity_id, menu, use_pkt.pos)
+                                    && let Some(menu_proto_id) = snap.menu.menu_protocol_id()
                                 {
-                                    sync_player_inventory(conn, &inv).await?;
-                                    send_chat(conn, &msg).await?;
+                                    conn.send_packet(
+                                        s2c::OPEN_SCREEN,
+                                        &encode_open_screen(
+                                            snap.container_id,
+                                            menu_proto_id,
+                                            snap.menu.default_title(),
+                                        ),
+                                    )
+                                    .await?;
+                                    let wire_slots: Vec<(u32, u8, u16)> = snap
+                                        .slots
+                                        .into_iter()
+                                        .map(|s| (s.item_id, s.count, s.damage))
+                                        .collect();
+                                    conn.send_packet(
+                                        s2c::CONTAINER_SET_CONTENT,
+                                        &encode_container_set_content(
+                                            snap.container_id,
+                                            snap.state_id,
+                                            &wire_slots,
+                                            (0, 0, 0),
+                                        ),
+                                    )
+                                    .await?;
+                                    if let Some(vals) = snap.furnace_data {
+                                        for (prop_id, val) in vals.into_iter().enumerate() {
+                                            conn.send_packet(
+                                                s2c::CONTAINER_SET_DATA,
+                                                &encode_container_set_data(
+                                                    snap.container_id,
+                                                    prop_id as i16,
+                                                    val,
+                                                ),
+                                            )
+                                            .await?;
+                                        }
+                                    }
                                 }
                                 conn.send_packet(
                                     s2c::BLOCK_CHANGED_ACK,
@@ -2700,6 +2741,94 @@ async fn handle_play(
                             &encode_block_changed_ack(use_pkt.sequence),
                         )
                         .await?;
+                    }
+                    c2s::CONTAINER_CLICK => {
+                        let mut r = PacketReader::new(&payload);
+                        let click = decode_container_click(&mut r)?;
+                        if let Some(mode) = ClickMode::from_i32(click.mode)
+                            && let Some((new_sid, slots, carried, drops)) =
+                                state.world.apply_player_container_click(
+                                    entity_id,
+                                    click.container_id,
+                                    click.slot_num,
+                                    click.button_num,
+                                    mode,
+                                )
+                        {
+                            let wire_slots: Vec<(u32, u8, u16)> = slots
+                                .into_iter()
+                                .map(|s| (s.item_id, s.count, s.damage))
+                                .collect();
+                            conn.send_packet(
+                                s2c::CONTAINER_SET_CONTENT,
+                                &encode_container_set_content(
+                                    click.container_id,
+                                    new_sid,
+                                    &wire_slots,
+                                    (carried.item_id, carried.count, carried.damage),
+                                ),
+                            )
+                            .await?;
+                            for dropped in drops {
+                                if !dropped.is_empty() {
+                                    let drop_eid =
+                                        state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                    let yaw_r = player_yaw.to_radians() as f64;
+                                    let dpos = [
+                                        player_pos[0] - yaw_r.sin() * 1.4,
+                                        player_pos[1] + 1.2,
+                                        player_pos[2] + yaw_r.cos() * 1.4,
+                                    ];
+                                    let drop = state.world.spawn_item_drop(
+                                        drop_eid,
+                                        dropped.item_id,
+                                        dropped.count,
+                                        dpos,
+                                    );
+                                    state.world.broadcast_all(
+                                        s2c::ADD_ENTITY,
+                                        encode_add_entity(
+                                            drop.entity_id,
+                                            drop.uuid,
+                                            WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                            drop.position,
+                                            0.0,
+                                            0.0,
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    c2s::CONTAINER_CLOSE => {
+                        let mut r = PacketReader::new(&payload);
+                        let _cid = decode_container_close(&mut r)?;
+                        let (overflow, maybe_inv) = state.world.close_player_container(entity_id);
+                        if let Some(inv_after) = maybe_inv {
+                            sync_player_inventory(conn, &inv_after).await?;
+                        }
+                        for dropped in overflow {
+                            if !dropped.is_empty() {
+                                let drop_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                let drop = state.world.spawn_item_drop(
+                                    drop_eid,
+                                    dropped.item_id,
+                                    dropped.count,
+                                    [player_pos[0], player_pos[1] + 1.0, player_pos[2]],
+                                );
+                                state.world.broadcast_all(
+                                    s2c::ADD_ENTITY,
+                                    encode_add_entity(
+                                        drop.entity_id,
+                                        drop.uuid,
+                                        WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                        drop.position,
+                                        0.0,
+                                        0.0,
+                                    ),
+                                );
+                            }
+                        }
                     }
                     c2s::CHAT => {
                         let mut r = PacketReader::new(&payload);

@@ -141,6 +141,25 @@ impl PlayerInputFlags {
     }
 }
 
+/// Writes MC `26.3` `ItemStack.OPTIONAL_STREAM_CODEC` including `minecraft:damage` (`id = 3`) when `damage > 0`.
+pub fn write_optional_item_stack(w: &mut PacketWriter, item_id: u32, count: u8, damage: u16) {
+    if item_id == 0 || count == 0 {
+        w.write_varint(0);
+    } else {
+        w.write_varint(i32::from(count));
+        w.write_varint(item_id as i32);
+        if damage > 0 {
+            w.write_varint(1); // added = 1
+            w.write_varint(0); // removed = 0
+            w.write_varint(DATA_COMPONENT_DAMAGE_ID);
+            w.write_varint(i32::from(damage));
+        } else {
+            w.write_varint(0);
+            w.write_varint(0);
+        }
+    }
+}
+
 /// Encodes MC `26.3` `ClientboundSetPlayerInventoryPacket` (`s2c::SET_PLAYER_INVENTORY = 0x6E`):
 /// `(slot: VarInt, contents: ItemStack.OPTIONAL_STREAM_CODEC)`.
 pub fn encode_set_player_inventory_slot(slot: usize, item_id: u32, count: u8) -> Vec<u8> {
@@ -156,22 +175,139 @@ pub fn encode_set_player_inventory_slot_damaged(
 ) -> Vec<u8> {
     let mut w = PacketWriter::with_capacity(20);
     w.write_varint(slot as i32);
-    if item_id == 0 || count == 0 {
-        w.write_varint(0); // ItemStack.EMPTY
-    } else {
-        w.write_varint(i32::from(count));
-        w.write_varint(item_id as i32); // holderRegistry(Registries.ITEM) 0-based ID
-        if damage > 0 {
-            w.write_varint(1); // DataComponentPatch added = 1
-            w.write_varint(0); // DataComponentPatch removed = 0
-            w.write_varint(DATA_COMPONENT_DAMAGE_ID); // minecraft:damage = 3
-            w.write_varint(i32::from(damage)); // ByteBufCodecs.VAR_INT
-        } else {
-            w.write_varint(0); // DataComponentPatch added = 0
-            w.write_varint(0); // DataComponentPatch removed = 0
-        }
-    }
+    write_optional_item_stack(&mut w, item_id, count, damage);
     w.into_inner()
+}
+
+/// Encodes MC `26.3` `ClientboundOpenScreenPacket` (`s2c::OPEN_SCREEN = 0x3C`):
+/// `(containerId: VarInt, menuType: VarInt, title: NetworkNbt String)`.
+pub fn encode_open_screen(container_id: i32, menu_type: i32, title: &str) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16 + title.len());
+    w.write_varint(container_id);
+    w.write_varint(menu_type);
+    w.write_u8(0x08); // TAG_String (network NBT text component)
+    w.write_u16(title.len() as u16);
+    w.write_slice(title.as_bytes());
+    w.into_inner()
+}
+
+/// Encodes MC `26.3` `ClientboundContainerSetContentPacket` (`s2c::CONTAINER_SET_CONTENT = 0x12`):
+/// `(containerId: VarInt, stateId: VarInt, items: List<ItemStack>, carriedItem: ItemStack)`.
+pub fn encode_container_set_content(
+    container_id: i32,
+    state_id: i32,
+    items: &[(u32, u8, u16)],
+    carried: (u32, u8, u16),
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16 + items.len() * 6);
+    w.write_varint(container_id);
+    w.write_varint(state_id);
+    w.write_varint(items.len() as i32);
+    for &(iid, cnt, dmg) in items {
+        write_optional_item_stack(&mut w, iid, cnt, dmg);
+    }
+    write_optional_item_stack(&mut w, carried.0, carried.1, carried.2);
+    w.into_inner()
+}
+
+/// Encodes MC `26.3` `ClientboundContainerSetSlotPacket` (`s2c::CONTAINER_SET_SLOT = 0x14`):
+/// `(containerId: VarInt, stateId: VarInt, slot: i16, itemStack: ItemStack)`.
+pub fn encode_container_set_slot(
+    container_id: i32,
+    state_id: i32,
+    slot: i16,
+    item: (u32, u8, u16),
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(20);
+    w.write_varint(container_id);
+    w.write_varint(state_id);
+    w.write_i16(slot);
+    write_optional_item_stack(&mut w, item.0, item.1, item.2);
+    w.into_inner()
+}
+
+/// Encodes MC `26.3` `ClientboundContainerSetDataPacket` (`s2c::CONTAINER_SET_DATA = 0x13`):
+/// `(containerId: VarInt, id: i16, value: i16)`.
+pub fn encode_container_set_data(container_id: i32, data_id: i16, value: i16) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(10);
+    w.write_varint(container_id);
+    w.write_i16(data_id);
+    w.write_i16(value);
+    w.into_inner()
+}
+
+/// Encodes MC `26.3` `ClientboundContainerClosePacket` (`s2c::CONTAINER_CLOSE = 0x11`).
+pub fn encode_container_close(container_id: i32) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(5);
+    w.write_varint(container_id);
+    w.into_inner()
+}
+
+/// Decodes MC `26.3` `ServerboundContainerClosePacket` (`c2s::CONTAINER_CLOSE = 0x13`).
+pub fn decode_container_close(r: &mut PacketReader<'_>) -> ProtocolResult<i32> {
+    r.read_varint()
+}
+
+#[derive(Debug, Clone)]
+pub struct HashedStackWire {
+    pub item_id: u32,
+    pub count: i32,
+}
+
+fn skip_hashed_stack(r: &mut PacketReader<'_>) -> ProtocolResult<Option<HashedStackWire>> {
+    let present = r.read_bool()?;
+    if !present {
+        return Ok(None);
+    }
+    let item_id = r.read_varint()?.max(0) as u32;
+    let count = r.read_varint()?;
+    let added_len = r.read_usize_bounded(256)?;
+    for _ in 0..added_len {
+        let _comp_id = r.read_varint()?;
+        let _hash = r.read_i32()?;
+    }
+    let removed_len = r.read_usize_bounded(256)?;
+    for _ in 0..removed_len {
+        let _comp_id = r.read_varint()?;
+    }
+    Ok(Some(HashedStackWire { item_id, count }))
+}
+
+#[derive(Debug, Clone)]
+pub struct ContainerClickC2s {
+    pub container_id: i32,
+    pub state_id: i32,
+    pub slot_num: i16,
+    pub button_num: i8,
+    pub mode: i32,
+    pub changed_slots: Vec<(i16, Option<HashedStackWire>)>,
+    pub carried_item: Option<HashedStackWire>,
+}
+
+/// Decodes bytecode-verified MC `26.3` `ServerboundContainerClickPacket` (`c2s::CONTAINER_CLICK = 0x12`).
+pub fn decode_container_click(r: &mut PacketReader<'_>) -> ProtocolResult<ContainerClickC2s> {
+    let container_id = r.read_varint()?;
+    let state_id = r.read_varint()?;
+    let slot_num = r.read_i16()?;
+    let button_num = r.read_i8()?;
+    let mode = r.read_varint()?;
+    let changed_len = r.read_usize_bounded(128)?;
+    let mut changed_slots = Vec::with_capacity(changed_len);
+    for _ in 0..changed_len {
+        let s = r.read_i16()?;
+        let st = skip_hashed_stack(r)?;
+        changed_slots.push((s, st));
+    }
+    let carried_item = skip_hashed_stack(r)?;
+    Ok(ContainerClickC2s {
+        container_id,
+        state_id,
+        slot_num,
+        button_num,
+        mode,
+        changed_slots,
+        carried_item,
+    })
 }
 
 /// Encodes `ClientboundTakeItemEntityPacket` (`s2c::TAKE_ITEM_ENTITY = 0x7F`):
@@ -331,5 +467,38 @@ mod tests {
         let inp = PlayerInputFlags::decode(&mut inpr).unwrap();
         assert!(inp.sneaking());
         assert!(inp.sprinting());
+
+        // Phase 12: OpenScreen, ContainerSetContent, ContainerSetData & ContainerClick
+        let open = encode_open_screen(3, 12, "Crafting");
+        let mut or = PacketReader::new(&open);
+        assert_eq!(or.read_varint().unwrap(), 3);
+        assert_eq!(or.read_varint().unwrap(), 12);
+        assert_eq!(or.read_u8().unwrap(), 0x08);
+
+        let content = encode_container_set_content(3, 7, &[(0, 0, 0), (105, 4, 0)], (0, 0, 0));
+        let mut cr = PacketReader::new(&content);
+        assert_eq!(cr.read_varint().unwrap(), 3);
+        assert_eq!(cr.read_varint().unwrap(), 7);
+        assert_eq!(cr.read_varint().unwrap(), 2);
+
+        let data = encode_container_set_data(4, 2, 30);
+        let mut dtr = PacketReader::new(&data);
+        assert_eq!(dtr.read_varint().unwrap(), 4);
+        assert_eq!(dtr.read_i16().unwrap(), 2);
+        assert_eq!(dtr.read_i16().unwrap(), 30);
+
+        let mut cw = PacketWriter::new();
+        cw.write_varint(3); // container_id
+        cw.write_varint(7); // state_id
+        cw.write_i16(1); // slot_num
+        cw.write_i8(0); // button
+        cw.write_varint(0); // PICKUP
+        cw.write_varint(0); // changed_slots = 0
+        cw.write_bool(false); // carried = empty
+        let mut ckr = PacketReader::new(cw.as_slice());
+        let clk = decode_container_click(&mut ckr).unwrap();
+        assert_eq!(clk.container_id, 3);
+        assert_eq!(clk.state_id, 7);
+        assert_eq!(clk.slot_num, 1);
     }
 }

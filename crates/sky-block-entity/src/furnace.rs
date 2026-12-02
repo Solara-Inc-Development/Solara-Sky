@@ -8,6 +8,7 @@ pub struct FurnaceBlockEntity {
     pub fuel: ItemStack,
     pub output: ItemStack,
     pub burn_ticks_left: u16,
+    pub burn_max_ticks: u16,
     pub cook_progress_ticks: u16,
 }
 
@@ -44,6 +45,7 @@ impl FurnaceBlockEntity {
             fuel: ItemStack::EMPTY,
             output: ItemStack::EMPTY,
             burn_ticks_left: 0,
+            burn_max_ticks: 0,
             cook_progress_ticks: 0,
         }
     }
@@ -52,6 +54,9 @@ impl FurnaceBlockEntity {
     pub fn tick_smelt(&mut self) -> bool {
         if self.burn_ticks_left > 0 {
             self.burn_ticks_left -= 1;
+            if self.burn_ticks_left == 0 {
+                self.burn_max_ticks = 0;
+            }
         }
 
         let Some(target_out) = (!self.input.is_empty())
@@ -78,6 +83,7 @@ impl FurnaceBlockEntity {
                 self.fuel = ItemStack::EMPTY;
             }
             self.burn_ticks_left = burn;
+            self.burn_max_ticks = burn;
         }
 
         if self.burn_ticks_left == 0 {

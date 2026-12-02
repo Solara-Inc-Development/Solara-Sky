@@ -1,9 +1,11 @@
 //! Player inventories, item stacks, and survival crafting recipes for Solara-Sky.
 
+pub mod container;
 pub mod item_stack;
 pub mod player_inventory;
 pub mod recipes;
 
+pub use container::{ClickMode, MenuKind, WindowSlotView, match_crafting_grid};
 pub use item_stack::{ItemStack, ToolCategory, ToolTier};
 pub use player_inventory::PlayerInventory;
 
@@ -57,5 +59,57 @@ mod tests {
         let crafted_sword = inv.craft_recipe("wooden_sword").expect("wooden sword");
         assert_eq!(crafted_sword, ItemStack::new(item_id::WOODEN_SWORD, 1));
         assert_eq!(crafted_sword.max_stack_size(), 1);
+    }
+
+    #[test]
+    fn container_click_crafting_chest_transfer_and_drag_split() {
+        let mut inv = PlayerInventory::new_empty();
+        inv.main[9] = ItemStack::new(item_id::OAK_PLANKS, 8);
+        let mut chest_slots = [ItemStack::EMPTY; 27];
+        let mut craft_grid = [ItemStack::EMPTY; 9];
+        let mut carried = ItemStack::EMPTY;
+        let mut drag_slots = Vec::new();
+        let mut drag_button = 0u8;
+
+        // 1. 2x2 Player Inventory Crafting Table (oak_planks in 1..=4 -> crafting_table)
+        {
+            let mut view = WindowSlotView {
+                menu: MenuKind::Player,
+                player_inv: &mut inv,
+                container_slots: &mut [],
+                craft_grid: &mut craft_grid,
+                carried: &mut carried,
+                drag_slots: &mut drag_slots,
+                drag_button: &mut drag_button,
+            };
+            // Right-click drag split 4 planks across 2x2 grid slots 1..=4
+            view.apply_click(9, 0, ClickMode::Pickup); // pick up 8 planks
+            view.apply_click(-999, 4, ClickMode::QuickCraft); // start right-drag (button 1 << 2)
+            for s in 1..=4 {
+                view.apply_click(s, 5, ClickMode::QuickCraft);
+            }
+            view.apply_click(-999, 6, ClickMode::QuickCraft); // finish right-drag -> 1 plank each, 4 left on cursor
+            assert_eq!(view.carried.count, 4);
+            assert_eq!(view.get_slot(0), ItemStack::new(item_id::CRAFTING_TABLE, 1));
+            view.apply_click(0, 0, ClickMode::QuickMove); // shift-click crafted table into inventory
+            assert_eq!(view.get_slot(0), ItemStack::EMPTY);
+        }
+        assert!(inv.count_item(item_id::CRAFTING_TABLE) == 1);
+
+        // 2. Chest QuickMove deposit & withdraw
+        let mut view = WindowSlotView {
+            menu: MenuKind::Chest,
+            player_inv: &mut inv,
+            container_slots: &mut chest_slots,
+            craft_grid: &mut craft_grid,
+            carried: &mut carried,
+            drag_slots: &mut drag_slots,
+            drag_button: &mut drag_button,
+        };
+        let table_slot = (27..63)
+            .find(|&s| view.get_slot(s).item_id == item_id::CRAFTING_TABLE)
+            .expect("table in player inv");
+        view.apply_click(table_slot as i16, 0, ClickMode::QuickMove);
+        assert_eq!(view.get_slot(0), ItemStack::new(item_id::CRAFTING_TABLE, 1));
     }
 }

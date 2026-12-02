@@ -1,11 +1,11 @@
 # FEATURES.md — Solara-Sky Feature Matrix
 
 > **Target Minecraft Version:** Java Edition **`26.3`** (*Wilderness Bound*, Protocol **`777`**)  
-> **Current Baseline:** `Phase 11 Complete`
+> **Current Baseline:** `Phase 12 Complete`
 
 ---
 
-## 1. Implemented & Verified Features (`Phases 0–11`)
+## 1. Implemented & Verified Features (`Phases 0–12`)
 
 ### Networking, Auth & Proxy Support
 - [x] Server List Ping (`Status` JSON + latency `Ping`/`Pong` + plugin MOTD hook)
@@ -35,6 +35,7 @@
 - [x] `30` Survival crafting recipes (`/craft`, `/recipes`), XP levels (`SET_EXPERIENCE`, `/xp`), Status Potion Effects (`Speed`, `Strength`, `Regeneration`, `Resistance`, `Night Vision`), and Golden Apples
 - [x] Interactive `oak_door` toggling, `ladder` fall-reset, `red_bed` personal respawn & night-skip, `26.3` `WorldClock` (`/time`), and Rain (`/weather`)
 - [x] **Phase 11 Survival Mechanics:** Data-driven block hardness & harvest tool tiers (`VANILLA_NETWORK_TAGS`), `s2c::BLOCK_DESTRUCTION` (`0x05`) crack stages (`0..=9`), anti-fast-break validation, `ItemStack::damage` durability wear synced via `minecraft:damage` (`id = 3`), and `c2s::PLAYER_INPUT` (`0x2B`) sneak/sprint pose & hunger exhaustion sync
+- [x] **Phase 12 Container Windows & GUIs:** Full MC `26.3` container window protocol (`s2c::OPEN_SCREEN` `0x3C`, `CONTAINER_SET_CONTENT` `0x12`, `CONTAINER_SET_SLOT` `0x14`, `CONTAINER_SET_DATA` `0x13`, `CONTAINER_CLOSE` `0x11`, `c2s::CONTAINER_CLICK` `0x12`, `c2s::CONTAINER_CLOSE` `0x13`), supporting `3x3` Crafting Table, `27`-slot Chest / `54`-slot Double Chest, Furnace / Smoker / Blast Furnace with live burn/cook progress streaming, and server-authoritative `PICKUP`, `QUICK_MOVE`, `SWAP`, `CLONE`, `THROW`, `QUICK_CRAFT` drag-split, and `PICKUP_ALL` click handling
 
 ### Server Administration & Plugins
 - [x] Folia-style regionized tick scheduler + `/tps` (`5s`/`1m` TPS & avg/`p95` MSPT profiler)
@@ -45,7 +46,7 @@
 
 ## 2. Partially Implemented Mechanics (Scoped for Upcoming Phases)
 
-- **Containers & Crafting:** Currently operated via right-click interaction and `/craft`; full `OPEN_SCREEN` / `CONTAINER_CLICK` interactive windows arrive in **Phase 12** and all `1,200+` Vanilla recipes (loaded at runtime from local official data) in **Phase 13**.
+- **Containers & Crafting:** Interactive `OPEN_SCREEN` / `CONTAINER_CLICK` windows (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace) are active with the `30` core recipes; all `1,200+` Vanilla recipes and block loot tables (loaded at runtime from local official data) arrive in **Phase 13**.
 - **Fluids:** Static water basins are generated; dynamic flowing water/lava (`0..7`) and buckets arrive in **Phase 15**.
 
 ---

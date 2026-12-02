@@ -4,7 +4,16 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
-## [Phase 11 — Block Hardness, Tool Tiers, Crack Stages, Durability & Sneak/Sprint Sync] — 2026-12-02
+## [Phase 12 — Full Vanilla Container/Window Protocol & GUIs] — 2026-12-02
+### Added
+- Added `crates/sky-inventory/src/container.rs` (`MenuKind`, `ClickMode`, `match_crafting_grid` `2x2`/`3x3` shaped & shapeless matching, and `WindowSlotView::apply_click` supporting `PICKUP`, `QUICK_MOVE`, `SWAP`, `CLONE`, `THROW`, `QUICK_CRAFT`, and `PICKUP_ALL`).
+- Added MC `26.3` (`777`) container wire codecs in `crates/sky-protocol/src/survival.rs`: `s2c::OPEN_SCREEN` (`0x3C`), `s2c::CONTAINER_SET_CONTENT` (`0x12`), `s2c::CONTAINER_SET_SLOT` (`0x14`), `s2c::CONTAINER_SET_DATA` (`0x13`), `s2c::CONTAINER_CLOSE` (`0x11`), `c2s::CONTAINER_CLICK` (`0x12`), and `c2s::CONTAINER_CLOSE` (`0x13`), plus `HashedStack` / `OPTIONAL_STREAM_CODEC` helpers and round-trip tests.
+- Added `OpenContainerState`, `FurnaceSyncUpdate`, `open_container_window`, `apply_player_container_click`, and `close_player_container` in `sky-server` (`world_state.rs`, `tick.rs`, `net.rs`), opening interactive windows on `crafting_table`, `chest` (and adjacent double chest), `furnace`, `smoker`, and `blast_furnace` while streaming live furnace burn/cook progress (`CONTAINER_SET_DATA`).
+- Added `burn_max_ticks: u16` tracking in `sky-block-entity/src/furnace.rs` and expanded automated tests to **`42/42`** passing (`0` warnings).
+
+---
+
+## [Phase 11 — Block Hardness, Tool Tiers, Crack Stages, Durability & Sneak/Sprint Sync] — 2026-12-02 (`b3ff428`)
 ### Added
 - Added `crates/sky-world/src/mining.rs` with MC `26.3` block hardness, `VANILLA_NETWORK_TAGS`-backed `mineable/*` + `needs_*_tool` harvest gating (`diamond_ore` requires Iron+ pickaxe; `bedrock` unbreakable), per-tick speed math, and `0..=9` crack-stage calculation.
 - Added server-side `ActiveMining` progress tracking in `sky-server` (`world_state.rs`, `tick.rs`, `net.rs`), broadcasting `s2c::BLOCK_DESTRUCTION` (`0x05`) crack stages to nearby players and rejecting impossibly fast Survival breaks.

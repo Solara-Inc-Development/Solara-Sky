@@ -22,24 +22,25 @@ cargo build --release --bin solara-sky
 
 ---
 
-## 2. Current Automated Test Results (`Phase 11` Baseline)
+## 2. Current Automated Test Results (`Phase 12` Baseline)
 
-**Total Passing Tests:** **`41 / 41`** (`0` failures, `0` warnings on `rustc 1.100.0` across Linux `x86_64` and Windows `x86_64`)
+**Total Passing Tests:** **`42 / 42`** (`0` failures, `0` warnings on `rustc 1.100.0` across Linux `x86_64` and Windows `x86_64`)
 
 | Crate / Target | Tests | Validated Subsystems |
 | :--- | :---: | :--- |
-| `sky-data` | `2` | Generated MC `26.3` (`777`) item, entity, sound, particle & mob effect lookups |
-| `sky-protocol` | `15` | `VarInt`/`VarLong`, network NBT, zlib frame bounds, `AES-128-CFB8` stream crypto, offline UUIDv3, `LoginFinished` `26.3` `session_id`, BungeeCord & Velocity `HMAC-SHA256` forwarding, `PlayLogin` `26.3`, survival/inventory/`WorldClock`/suggestion codecs, `BLOCK_DESTRUCTION`, `PLAYER_INPUT` & `SET_ENTITY_DATA` |
-| `sky-world` | `8` | `PalettedBlocks` bit-storage promotion, `5`-biome terrain & structure generation, `24`-section Sky/Block BFS lighting (`torch` `14`, `glowstone` `15`), Anvil `.mca` round-trip persistence, and `mining` hardness/harvest/crack-stage math |
-| `sky-inventory` | `2` | Stack merging, tool max-stack sizing, durability depletion/breakage & multi-step Survival recipe crafting |
-| `sky-block-entity` | `2` | `27`-slot `ChestBlockEntity` deposit/withdraw/drain & `FurnaceBlockEntity` `200`-tick ore/gold/food smelting |
+| `mc-codegen` | `2` | Generated MC `26.3` packet IDs, registries, and network tags |
+| `sky-data` | `1` | Generated MC `26.3` (`777`) item, entity, sound, particle & mob effect lookups |
+| `sky-protocol` | `17` | `VarInt`/`VarLong`, network NBT, zlib frame bounds, `AES-128-CFB8` stream crypto, offline UUIDv3, `LoginFinished` `26.3` `session_id`, BungeeCord & Velocity `HMAC-SHA256` forwarding, `PlayLogin` `26.3`, survival/inventory/`WorldClock`/suggestion codecs, `BLOCK_DESTRUCTION`, `PLAYER_INPUT`, `SET_ENTITY_DATA`, and `OPEN_SCREEN`/`CONTAINER_*` codecs |
+| `sky-world` | `7` | `PalettedBlocks` bit-storage promotion, `5`-biome terrain & structure generation, `24`-section Sky/Block BFS lighting (`torch` `14`, `glowstone` `15`), Anvil `.mca` round-trip persistence, and `mining` hardness/harvest/crack-stage math |
+| `sky-inventory` | `3` | Stack merging, tool max-stack sizing, durability depletion/breakage, multi-step Survival recipe crafting, and `WindowSlotView` container click / `3x3` crafting / drag-split |
+| `sky-block-entity` | `1` | `27`-slot `ChestBlockEntity` deposit/withdraw/drain & `FurnaceBlockEntity` `200`-tick ore/gold/food smelting |
 | `sky-effects` | `1` | Status effect duration ticking, `Regeneration` healing cadence, `Strength` bonus & `Resistance` mitigation |
 | `sky-entity` | `2` | Fall damage, `10`-tick hurt immunity, food consumption, hostile Zombie pursuit AI & ore loot drops |
 | `sky-projectile` | `1` | `WorldArrow` ballistic flight & swept-AABB target intersection |
 | `sky-command` | `1` | Brigadier root command, sub-argument & operator player-name `Tab` completion |
 | `sky-api` | `1` | Native `SkyPlugin` event dispatch & cancellation |
 | `sky-scripting` | `1` | `.lua` script parsing, custom command placeholders, MOTD override & chat word filtering |
-| `sky-server` (unit + `integration_suite`) | `5` | `server.properties` / `solara-sky.toml` config, JSON ACL (`ops`/`whitelist`/`bans`), `TickProfiler` MSPT/TPS math, and end-to-end cross-crate Survival/Armor/XP/Arrow/Effects/Lighting integration |
+| `sky-server` (unit + `integration_suite`) | `4` | `server.properties` / `solara-sky.toml` config, JSON ACL (`ops`/`whitelist`/`bans`), `TickProfiler` MSPT/TPS math, and end-to-end cross-crate Survival/Armor/XP/Arrow/Effects/Lighting integration |
 
 ---
 
@@ -52,15 +53,15 @@ cargo build --release --bin solara-sky
 2. **Live Protocol & Gameplay Modes Verified:**
    - Server List Ping (`Status` JSON protocol `777` + latency `Pong`)
    - `Configuration` (`minecraft:core` `26.3` pack negotiation + `32` registries + `773` tags) -> `Play` chunk streaming
-   - Survival block breaking/placing, dynamic Torch/Glowstone re-lighting, Chest/Furnace interaction, `/craft`, `/effect`, `/xp`, `/time`, `/weather`, Bow arrow firing, Bed respawn/night-skip, and PvP/PvE combat.
+   - Survival block breaking/placing, dynamic Torch/Glowstone re-lighting, Chest/Double Chest/Furnace/Crafting Table `OPEN_SCREEN` + `CONTAINER_CLICK` windows, `/craft`, `/effect`, `/xp`, `/time`, `/weather`, Bow arrow firing, Bed respawn/night-skip, and PvP/PvE combat.
 3. **Continuous Integration (`.github/workflows/ci.yml`):**
    - Runs automatically on every push and PR across **`Format Check`**, **`ubuntu-latest`**, and **`windows-latest`**.
 
 ---
 
-## 4. Known Scope Limitations (Tracked for Phases `11–45`)
+## 4. Known Scope Limitations (Tracked for Phases `13–45`)
 
-- Interactive `OPEN_SCREEN` / `CONTAINER_CLICK` mouse GUI windows, per-block mining hardness timers, item durability bars, flowing fluids, full Redstone circuits, and Nether/End dimensions are planned in `PHASES.md` (`Phases 11–45`) and are intentionally not marked complete yet.
+- Runtime loading of all `1,200+` Vanilla recipes & block loot tables, full block-state shapes, flowing fluids, and Nether/End dimensions are planned in `PHASES.md` (`Phases 13–45`) and are intentionally not marked complete yet.
 
 ---
 
