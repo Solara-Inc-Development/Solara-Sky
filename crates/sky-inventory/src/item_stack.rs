@@ -1,24 +1,55 @@
 use sky_data::generated_items;
 use sky_data::generated_items::id as item_id;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCategory {
+    None,
+    Pickaxe,
+    Axe,
+    Shovel,
+    Hoe,
+    Sword,
+    Shears,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolTier {
+    None = 0,
+    WoodOrGold = 1,
+    Stone = 2,
+    Iron = 3,
+    Diamond = 4,
+    Netherite = 5,
+}
+
 /// Compact 8-byte item stack representation (`item_id = 0` or `count = 0` represents empty).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ItemStack {
     pub item_id: u32,
     pub count: u8,
+    pub damage: u16,
 }
 
 impl ItemStack {
     pub const EMPTY: Self = Self {
         item_id: 0,
         count: 0,
+        damage: 0,
     };
 
     pub const fn new(item_id: u32, count: u8) -> Self {
+        Self::with_damage(item_id, count, 0)
+    }
+
+    pub const fn with_damage(item_id: u32, count: u8, damage: u16) -> Self {
         if item_id == 0 || count == 0 {
             Self::EMPTY
         } else {
-            Self { item_id, count }
+            Self {
+                item_id,
+                count,
+                damage,
+            }
         }
     }
 
@@ -44,24 +75,151 @@ impl ItemStack {
         if self.is_empty() {
             return 64;
         }
+        if self.max_durability().is_some() {
+            return 1;
+        }
         match generated_items::by_id(self.item_id).map(|d| d.key) {
-            Some(k)
-                if k.ends_with("_sword")
-                    || k.ends_with("_pickaxe")
-                    || k.ends_with("_axe")
-                    || k.ends_with("_shovel")
-                    || k.ends_with("_hoe")
-                    || k.ends_with("_helmet")
-                    || k.ends_with("_chestplate")
-                    || k.ends_with("_leggings")
-                    || k.ends_with("_boots")
-                    || k == "minecraft:bow"
-                    || k == "minecraft:shield" =>
-            {
-                1
-            }
             Some("minecraft:ender_pearl" | "minecraft:snowball" | "minecraft:egg") => 16,
             _ => 64,
+        }
+    }
+
+    /// Official Vanilla MC `26.3` `minecraft:max_damage` durability cap for tools, weapons & armor.
+    pub fn max_durability(&self) -> Option<u16> {
+        if self.is_empty() {
+            return None;
+        }
+        let k = generated_items::by_id(self.item_id)?.key;
+        let short = k.strip_prefix("minecraft:").unwrap_or(k);
+        if short.ends_with("_pickaxe")
+            || short.ends_with("_axe")
+            || short.ends_with("_shovel")
+            || short.ends_with("_hoe")
+            || short.ends_with("_sword")
+        {
+            if short.starts_with("wooden_") {
+                return Some(59);
+            } else if short.starts_with("golden_") {
+                return Some(32);
+            } else if short.starts_with("stone_") {
+                return Some(131);
+            } else if short.starts_with("iron_") {
+                return Some(250);
+            } else if short.starts_with("diamond_") {
+                return Some(1561);
+            } else if short.starts_with("netherite_") {
+                return Some(2031);
+            }
+        }
+        match short {
+            "shears" => Some(238),
+            "flint_and_steel" | "fishing_rod" => Some(64),
+            "bow" => Some(384),
+            "shield" => Some(336),
+            "crossbow" => Some(465),
+            "trident" => Some(250),
+            "mace" => Some(500),
+            "leather_helmet" => Some(55),
+            "leather_chestplate" => Some(80),
+            "leather_leggings" => Some(75),
+            "leather_boots" => Some(65),
+            "golden_helmet" => Some(77),
+            "golden_chestplate" => Some(112),
+            "golden_leggings" => Some(105),
+            "golden_boots" => Some(91),
+            "chainmail_helmet" | "iron_helmet" => Some(165),
+            "chainmail_chestplate" | "iron_chestplate" => Some(240),
+            "chainmail_leggings" | "iron_leggings" => Some(225),
+            "chainmail_boots" | "iron_boots" => Some(195),
+            "diamond_helmet" => Some(363),
+            "diamond_chestplate" => Some(528),
+            "diamond_leggings" => Some(495),
+            "diamond_boots" => Some(429),
+            "netherite_helmet" => Some(407),
+            "netherite_chestplate" => Some(592),
+            "netherite_leggings" => Some(555),
+            "netherite_boots" => Some(481),
+            _ => None,
+        }
+    }
+
+    /// Resolves `(ToolCategory, ToolTier)` for Survival block harvest gating and mining speed.
+    pub fn tool_category_and_tier(&self) -> (ToolCategory, ToolTier) {
+        let Some(k) = self.key() else {
+            return (ToolCategory::None, ToolTier::None);
+        };
+        let short = k.strip_prefix("minecraft:").unwrap_or(k);
+        if short == "shears" {
+            return (ToolCategory::Shears, ToolTier::Iron);
+        }
+        let cat = if short.ends_with("_pickaxe") {
+            ToolCategory::Pickaxe
+        } else if short.ends_with("_axe") {
+            ToolCategory::Axe
+        } else if short.ends_with("_shovel") {
+            ToolCategory::Shovel
+        } else if short.ends_with("_hoe") {
+            ToolCategory::Hoe
+        } else if short.ends_with("_sword") {
+            ToolCategory::Sword
+        } else {
+            return (ToolCategory::None, ToolTier::None);
+        };
+        let tier = if short.starts_with("wooden_") || short.starts_with("golden_") {
+            ToolTier::WoodOrGold
+        } else if short.starts_with("stone_") {
+            ToolTier::Stone
+        } else if short.starts_with("iron_") {
+            ToolTier::Iron
+        } else if short.starts_with("diamond_") {
+            ToolTier::Diamond
+        } else if short.starts_with("netherite_") {
+            ToolTier::Netherite
+        } else {
+            ToolTier::None
+        };
+        (cat, tier)
+    }
+
+    /// Vanilla tool speed multiplier when mining a matching block category.
+    pub fn tool_mining_speed(&self) -> f32 {
+        let Some(k) = self.key() else {
+            return 1.0;
+        };
+        let short = k.strip_prefix("minecraft:").unwrap_or(k);
+        if short == "shears" {
+            return 5.0;
+        }
+        if short.starts_with("wooden_") {
+            2.0
+        } else if short.starts_with("stone_") {
+            4.0
+        } else if short.starts_with("iron_") {
+            6.0
+        } else if short.starts_with("diamond_") {
+            8.0
+        } else if short.starts_with("netherite_") {
+            9.0
+        } else if short.starts_with("golden_") {
+            12.0
+        } else {
+            1.0
+        }
+    }
+
+    /// Applies `amount` durability wear if this item is damageable.
+    /// Returns `Some(true)` if the item broke (`damage >= max_durability`), `Some(false)` if damaged, or `None` if non-damageable.
+    pub fn apply_durability_loss(&mut self, amount: u16) -> Option<bool> {
+        let max_dur = self.max_durability()?;
+        if amount == 0 {
+            return Some(false);
+        }
+        self.damage = self.damage.saturating_add(amount);
+        if self.damage >= max_dur {
+            *self = Self::EMPTY;
+            Some(true)
+        } else {
+            Some(false)
         }
     }
 
@@ -71,14 +229,19 @@ impl ItemStack {
             return 4.0;
         }
         match self.item_id {
-            item_id::WOODEN_SWORD => 4.5,
+            item_id::WOODEN_SWORD | item_id::GOLDEN_SWORD => 4.5,
             item_id::STONE_SWORD => 5.5,
             item_id::IRON_SWORD => 6.5,
             item_id::DIAMOND_SWORD => 7.5,
-            item_id::WOODEN_PICKAXE => 3.0,
+            item_id::NETHERITE_SWORD => 8.5,
+            item_id::WOODEN_PICKAXE | item_id::GOLDEN_PICKAXE => 3.0,
             item_id::STONE_PICKAXE => 3.5,
             item_id::IRON_PICKAXE => 4.5,
             item_id::DIAMOND_PICKAXE => 5.5,
+            item_id::NETHERITE_PICKAXE => 6.5,
+            item_id::WOODEN_AXE | item_id::GOLDEN_AXE => 7.0,
+            item_id::STONE_AXE | item_id::IRON_AXE | item_id::DIAMOND_AXE => 9.0,
+            item_id::NETHERITE_AXE => 10.0,
             _ => 4.0,
         }
     }

@@ -1,6 +1,6 @@
 # PHASES.md — Solara-Sky Development Phases (`Phase 0` – `Phase 45`)
 
-> **Overall Progress:** `11 / 46` Phases (`Phases 0–10` Complete; `Phases 11–45` Planned)  
+> **Overall Progress:** `12 / 46` Phases (`Phases 0–11` Complete; `Phases 12–45` Planned)  
 > **Structure:** `7` Stages (`Stage 0` – `Stage 6`) — **Playable-First**: Stage 1 delivers a fully playable survival game before later stages add more content.  
 > **Target:** Complete, optimized Vanilla Minecraft: Java Edition `26.3` (`777`) server
 
@@ -26,8 +26,8 @@
 
 | Phase | Title | Status |
 | :--- | :--- | :--- |
-| **Phase 11** | Block Hardness, Harvest Tool Tiers, Crack Stages, Item Durability & Sneak/Sprint Sync | Planned (next, on approval) |
-| **Phase 12** | Full Vanilla Container/Window Protocol (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace) | Planned |
+| **Phase 11** | Block Hardness, Harvest Tool Tiers, Crack Stages, Item Durability & Sneak/Sprint Sync | **Completed** (Local Phase 11) |
+| **Phase 12** | Full Vanilla Container/Window Protocol (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace) | Planned (next, on approval) |
 | **Phase 13** | Runtime Data-Pack Loader — All `1,200+` Vanilla Recipes & Block Loot Tables (read from the admin's local official data; zero Mojang files in Git) | Planned |
 | **Phase 14** | Full Block-State Placement (Stairs, Slabs, Fences, Walls, Doors, Trapdoors, Torches, Lanterns, Log Axis) | Planned |
 | **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | Planned |

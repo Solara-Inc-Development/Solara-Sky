@@ -108,18 +108,68 @@ pub fn encode_set_time_26_3(game_time: i64, day_time: i64, rate: f32) -> Vec<u8>
     w.into_inner()
 }
 
+/// Official `minecraft:damage` protocol ID in `Registries.DATA_COMPONENT_TYPE` (`registries.json`).
+pub const DATA_COMPONENT_DAMAGE_ID: i32 = 3;
+
+/// Bitfield flags inside MC `26.3` `ServerboundPlayerInputPacket` (`c2s::PLAYER_INPUT = 0x2B`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PlayerInputFlags {
+    pub raw: u8,
+}
+
+impl PlayerInputFlags {
+    pub const FORWARD: u8 = 0x01;
+    pub const BACKWARD: u8 = 0x02;
+    pub const LEFT: u8 = 0x04;
+    pub const RIGHT: u8 = 0x08;
+    pub const JUMP: u8 = 0x10;
+    pub const SHIFT: u8 = 0x20;
+    pub const SPRINT: u8 = 0x40;
+
+    pub fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
+        Ok(Self { raw: r.read_u8()? })
+    }
+
+    #[inline]
+    pub const fn sneaking(self) -> bool {
+        (self.raw & Self::SHIFT) != 0
+    }
+
+    #[inline]
+    pub const fn sprinting(self) -> bool {
+        (self.raw & Self::SPRINT) != 0
+    }
+}
+
 /// Encodes MC `26.3` `ClientboundSetPlayerInventoryPacket` (`s2c::SET_PLAYER_INVENTORY = 0x6E`):
 /// `(slot: VarInt, contents: ItemStack.OPTIONAL_STREAM_CODEC)`.
 pub fn encode_set_player_inventory_slot(slot: usize, item_id: u32, count: u8) -> Vec<u8> {
-    let mut w = PacketWriter::with_capacity(16);
+    encode_set_player_inventory_slot_damaged(slot, item_id, count, 0)
+}
+
+/// Encodes MC `26.3` `ClientboundSetPlayerInventoryPacket` including `minecraft:damage` (`id = 3`) when `damage > 0`.
+pub fn encode_set_player_inventory_slot_damaged(
+    slot: usize,
+    item_id: u32,
+    count: u8,
+    damage: u16,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(20);
     w.write_varint(slot as i32);
     if item_id == 0 || count == 0 {
         w.write_varint(0); // ItemStack.EMPTY
     } else {
         w.write_varint(i32::from(count));
         w.write_varint(item_id as i32); // holderRegistry(Registries.ITEM) 0-based ID
-        w.write_varint(0); // DataComponentPatch added = 0
-        w.write_varint(0); // DataComponentPatch removed = 0
+        if damage > 0 {
+            w.write_varint(1); // DataComponentPatch added = 1
+            w.write_varint(0); // DataComponentPatch removed = 0
+            w.write_varint(DATA_COMPONENT_DAMAGE_ID); // minecraft:damage = 3
+            w.write_varint(i32::from(damage)); // ByteBufCodecs.VAR_INT
+        } else {
+            w.write_varint(0); // DataComponentPatch added = 0
+            w.write_varint(0); // DataComponentPatch removed = 0
+        }
     }
     w.into_inner()
 }
@@ -264,5 +314,22 @@ mod tests {
         assert_eq!(sr.read_varint().unwrap(), 2);
         assert_eq!(sr.read_varint().unwrap(), 2);
         assert_eq!(sr.read_string(64).unwrap(), "gamemode");
+
+        // Phase 11: damaged item component patch (minecraft:damage = 3) & PlayerInputFlags
+        let dmg_pkt = encode_set_player_inventory_slot_damaged(0, 850, 1, 17);
+        let mut dr = PacketReader::new(&dmg_pkt);
+        assert_eq!(dr.read_varint().unwrap(), 0); // slot
+        assert_eq!(dr.read_varint().unwrap(), 1); // count
+        assert_eq!(dr.read_varint().unwrap(), 850); // item_id
+        assert_eq!(dr.read_varint().unwrap(), 1); // added components
+        assert_eq!(dr.read_varint().unwrap(), 0); // removed components
+        assert_eq!(dr.read_varint().unwrap(), DATA_COMPONENT_DAMAGE_ID);
+        assert_eq!(dr.read_varint().unwrap(), 17);
+
+        let inp_bytes = [PlayerInputFlags::SHIFT | PlayerInputFlags::SPRINT];
+        let mut inpr = PacketReader::new(&inp_bytes);
+        let inp = PlayerInputFlags::decode(&mut inpr).unwrap();
+        assert!(inp.sneaking());
+        assert!(inp.sprinting());
     }
 }

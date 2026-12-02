@@ -9,13 +9,14 @@ use sky_projectile::WorldArrow;
 use sky_protocol::config_play::GameMode;
 use sky_protocol::packets::ProfileProperty;
 use sky_world::anvil::{AnvilRegion, region_coords, region_file_path};
+use sky_world::mining::crack_stage_from_progress;
 use sky_world::terrain::{TerrainGenerator, worker_threads};
 use sky_world::{ChunkPos, WorldChunk, generated_blocks};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 use tracing::info;
 use uuid::Uuid;
@@ -40,6 +41,15 @@ pub enum BroadcastEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ActiveMining {
+    pub pos: (i32, i32, i32),
+    pub started_at: Instant,
+    pub elapsed_ticks: u32,
+    pub expected_ticks: u32,
+    pub last_stage: Option<u8>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ConnectedPlayer {
     pub entity_id: i32,
@@ -49,6 +59,10 @@ pub struct ConnectedPlayer {
     pub position: [f64; 3],
     pub yaw_deg: f32,
     pub pitch_deg: f32,
+    pub on_ground: bool,
+    pub sneaking: bool,
+    pub sprinting: bool,
+    pub active_mining: Option<ActiveMining>,
     pub game_mode: GameMode,
     pub vitals: PlayerVitals,
     pub inventory: PlayerInventory,
@@ -65,6 +79,8 @@ pub struct WorldTickOutcome {
     pub expired_effects: Vec<(i32, u32)>,
     pub healed_players: Vec<(i32, PlayerVitals)>,
     pub zombie_hits: Vec<(ConnectedPlayer, f32)>,
+    pub slot_updates: Vec<(i32, usize, ItemStack)>,
+    pub crack_updates: Vec<(i32, (i32, i32, i32), u8)>,
     pub picked_up_items: Vec<(i32, i32, u8, PlayerInventory)>,
     pub despawned_items: Vec<i32>,
 }
@@ -578,7 +594,8 @@ impl LiveWorld {
         }
     }
 
-    /// Updates player transform + fall distance; returns `Some((vitals, fall_dmg))` if fall damage occurred!
+    /// Updates player transform, sprint hunger exhaustion & fall distance;
+    /// returns `Some((vitals, fall_dmg))` whenever `SET_HEALTH` should be synced!
     pub fn record_player_movement(
         &self,
         entity_id: i32,
@@ -589,9 +606,23 @@ impl LiveWorld {
     ) -> Option<(PlayerVitals, f32)> {
         let mut guard = self.players.write().expect("players lock");
         let p = guard.get_mut(&entity_id)?;
+        let prev_pos = p.position;
         p.position = pos;
         p.yaw_deg = yaw;
         p.pitch_deg = pitch;
+        p.on_ground = on_ground;
+
+        let vulnerable = matches!(p.game_mode, GameMode::Survival | GameMode::Adventure);
+        let mut hunger_changed = false;
+        if vulnerable && p.sprinting {
+            let dx = pos[0] - prev_pos[0];
+            let dz = pos[2] - prev_pos[2];
+            let horiz = (dx * dx + dz * dz).sqrt();
+            if (0.01..8.0).contains(&horiz) {
+                hunger_changed = p.vitals.add_exhaustion((horiz as f32) * 0.1);
+            }
+        }
+
         let on_ladder = generated_blocks::block_by_state_id(self.get_block(
             pos[0].floor() as i32,
             pos[1].floor() as i32,
@@ -601,9 +632,8 @@ impl LiveWorld {
         if on_ladder {
             p.vitals.fall_distance = 0.0;
             p.vitals.last_y = pos[1];
-            return None;
+            return hunger_changed.then_some((p.vitals, 0.0));
         }
-        let vulnerable = matches!(p.game_mode, GameMode::Survival | GameMode::Adventure);
         let armor_pts = p.inventory.total_armor_points();
         let dmg = if armor_pts > 0 && on_ground && p.vitals.fall_distance > 3.25 && vulnerable {
             let dist = p.vitals.fall_distance;
@@ -614,7 +644,7 @@ impl LiveWorld {
         } else {
             p.vitals.update_movement(pos[1], on_ground, vulnerable)
         };
-        (dmg > 0.0).then_some((p.vitals, dmg))
+        (dmg > 0.0 || hunger_changed).then_some((p.vitals, dmg))
     }
 
     pub fn mutate_player<R>(
@@ -677,6 +707,10 @@ impl LiveWorld {
         if dealt <= 0.0 {
             return None;
         }
+        if shield_mult < 1.0 {
+            let _ = victim.inventory.damage_held_item(1);
+        }
+        let _ = victim.inventory.damage_armor_pieces(1);
         let (kb, hurt_yaw) = compute_melee_knockback(attacker_pos, victim.position, 0.50);
         victim.position[0] += kb[0];
         victim.position[1] += kb[1];
@@ -752,6 +786,14 @@ impl LiveWorld {
                     let eff_dmg = dmg * shield_mult * victim.effects.damage_resistance_multiplier();
                     let armor_pts = victim.inventory.total_armor_points();
                     if victim.vitals.apply_damage_with_armor(eff_dmg, armor_pts) > 0.0 {
+                        if shield_mult < 1.0
+                            && let Some((slot, st, _)) = victim.inventory.damage_held_item(1)
+                        {
+                            out.slot_updates.push((victim.entity_id, slot, st));
+                        }
+                        for (slot, st, _) in victim.inventory.damage_armor_pieces(1) {
+                            out.slot_updates.push((victim.entity_id, slot, st));
+                        }
                         let (kb, hurt_yaw) = compute_melee_knockback(mpos, victim.position, 0.35);
                         victim.position[0] += kb[0];
                         victim.position[2] += kb[2];
@@ -760,6 +802,18 @@ impl LiveWorld {
                 }
             }
             for p in pguard.values_mut() {
+                if let Some(mining) = &mut p.active_mining {
+                    mining.elapsed_ticks = mining.elapsed_ticks.saturating_add(1);
+                    if mining.expected_ticks > 0 {
+                        let prog = (mining.elapsed_ticks as f32) / (mining.expected_ticks as f32);
+                        if let Some(stage) = crack_stage_from_progress(prog)
+                            && mining.last_stage != Some(stage)
+                        {
+                            mining.last_stage = Some(stage);
+                            out.crack_updates.push((p.entity_id, mining.pos, stage));
+                        }
+                    }
+                }
                 let (regen_hp, expired) = p.effects.tick(tick_number);
                 for eid in expired {
                     out.expired_effects.push((p.entity_id, eid));
@@ -856,6 +910,16 @@ impl LiveWorld {
                     if let Some((victim, _, hyaw)) =
                         self.attack_player(pid, arrow.prev_position, WorldArrow::BASE_DAMAGE)
                     {
+                        for (armor_idx, ast) in victim.inventory.armor.iter().enumerate() {
+                            out.slot_updates
+                                .push((victim.entity_id, 36 + armor_idx, *ast));
+                        }
+                        let v_slot = victim.inventory.selected_hotbar.min(8);
+                        out.slot_updates.push((
+                            victim.entity_id,
+                            v_slot,
+                            victim.inventory.main[v_slot],
+                        ));
                         out.zombie_hits.push((victim, hyaw));
                     }
                     continue;

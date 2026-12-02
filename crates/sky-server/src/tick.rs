@@ -8,8 +8,9 @@ use sky_protocol::config_play::{encode_block_update, encode_system_chat};
 use sky_protocol::entities::{encode_add_entity, encode_remove_entities, encode_teleport_entity};
 use sky_protocol::generated_packets;
 use sky_protocol::survival::{
-    encode_hurt_animation, encode_remove_mob_effect, encode_set_experience, encode_set_health,
-    encode_set_player_inventory_slot, encode_set_time_26_3, encode_take_item_entity,
+    encode_block_destruction, encode_hurt_animation, encode_remove_mob_effect,
+    encode_set_experience, encode_set_health, encode_set_player_inventory_slot_damaged,
+    encode_set_time_26_3, encode_take_item_entity,
 };
 use sky_world::terrain::worker_threads;
 use sky_world::{ChunkPos, OVERWORLD_MIN_Y, generated_blocks};
@@ -360,6 +361,20 @@ pub fn run_parallel_region_tick(
             encode_set_health(vitals.health, vitals.food, vitals.saturation),
         );
     }
+    for (pid, slot, st) in outcome.slot_updates {
+        state.world.send_direct(
+            pid,
+            generated_packets::play::clientbound::SET_PLAYER_INVENTORY,
+            encode_set_player_inventory_slot_damaged(slot, st.item_id, st.count, st.damage),
+        );
+    }
+    for (breaker_id, pos, stage) in outcome.crack_updates {
+        state.world.broadcast_others(
+            breaker_id,
+            generated_packets::play::clientbound::BLOCK_DESTRUCTION,
+            encode_block_destruction(breaker_id, pos, stage),
+        );
+    }
     for (drop_id, collector_id, picked_count, inv) in outcome.picked_up_items {
         state.world.broadcast_all(
             generated_packets::play::clientbound::TAKE_ITEM_ENTITY,
@@ -373,7 +388,7 @@ pub fn run_parallel_region_tick(
             state.world.send_direct(
                 collector_id,
                 generated_packets::play::clientbound::SET_PLAYER_INVENTORY,
-                encode_set_player_inventory_slot(slot_idx, st.item_id, st.count),
+                encode_set_player_inventory_slot_damaged(slot_idx, st.item_id, st.count, st.damage),
             );
         }
     }

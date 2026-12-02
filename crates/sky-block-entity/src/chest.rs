@@ -27,20 +27,22 @@ impl ChestBlockEntity {
             return ItemStack::EMPTY;
         }
         let max_s = stack.max_stack_size();
-        for s in &mut self.slots {
-            if s.item_id == stack.item_id && s.count < max_s {
-                let take = (max_s - s.count).min(stack.count);
-                s.count += take;
-                stack.count -= take;
-                if stack.count == 0 {
-                    return ItemStack::EMPTY;
+        if stack.damage == 0 && max_s > 1 {
+            for s in &mut self.slots {
+                if s.item_id == stack.item_id && s.damage == 0 && s.count < max_s {
+                    let take = (max_s - s.count).min(stack.count);
+                    s.count += take;
+                    stack.count -= take;
+                    if stack.count == 0 {
+                        return ItemStack::EMPTY;
+                    }
                 }
             }
         }
         for s in &mut self.slots {
             if s.is_empty() {
                 let take = max_s.min(stack.count);
-                *s = ItemStack::new(stack.item_id, take);
+                *s = ItemStack::with_damage(stack.item_id, take, stack.damage);
                 stack.count -= take;
                 if stack.count == 0 {
                     return ItemStack::EMPTY;

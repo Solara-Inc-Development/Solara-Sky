@@ -4,13 +4,28 @@ pub mod item_stack;
 pub mod player_inventory;
 pub mod recipes;
 
-pub use item_stack::ItemStack;
+pub use item_stack::{ItemStack, ToolCategory, ToolTier};
 pub use player_inventory::PlayerInventory;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sky_data::generated_items::id as item_id;
+
+    #[test]
+    fn tool_durability_depletes_and_breaks_at_max_damage() {
+        let mut pick = ItemStack::new(item_id::WOODEN_PICKAXE, 1);
+        assert_eq!(pick.max_durability(), Some(59));
+        assert_eq!(
+            pick.tool_category_and_tier(),
+            (ToolCategory::Pickaxe, ToolTier::WoodOrGold)
+        );
+        assert_eq!(pick.apply_durability_loss(58), Some(false));
+        assert_eq!(pick.damage, 58);
+        assert!(!pick.is_empty());
+        assert_eq!(pick.apply_durability_loss(1), Some(true));
+        assert!(pick.is_empty());
+    }
 
     #[test]
     fn inventory_merges_partial_stacks_and_crafts_tools() {

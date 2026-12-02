@@ -134,4 +134,35 @@ fn cross_crate_survival_crafting_ores_lua_and_worldgen_integration() {
     assert!(sky_inventory::recipes::find_recipe("red_bed").is_some());
     let torch_st = sky_world::generated_blocks::default_state_by_name("minecraft:torch").unwrap();
     assert_eq!(sky_world::lighting::block_emission(torch_st), 14);
+
+    // Phase 11: Block hardness, harvest tier gating, durability depletion, sprint exhaustion & sneak pose sync
+    let diamond_ore =
+        sky_world::generated_blocks::default_state_by_name("minecraft:diamond_ore").unwrap();
+    assert!(!sky_world::mining::can_harvest_block(
+        diamond_ore,
+        sky_world::mining::HarvestTool::Pickaxe,
+        sky_world::mining::HarvestTier::Stone,
+    ));
+    assert!(sky_world::mining::can_harvest_block(
+        diamond_ore,
+        sky_world::mining::HarvestTool::Pickaxe,
+        sky_world::mining::HarvestTier::Iron,
+    ));
+    assert_eq!(sky_world::mining::crack_stage_from_progress(0.55), Some(5));
+
+    inv.selected_hotbar = 0;
+    inv.main[0] = ItemStack::new(generated_items::id::WOODEN_PICKAXE, 1);
+    let (_, worn, broke) = inv.damage_held_item(58).unwrap();
+    assert!(!broke);
+    assert_eq!(worn.damage, 58);
+    let (_, broken_after, broke_final) = inv.damage_held_item(1).unwrap();
+    assert!(broke_final);
+    assert!(broken_after.is_empty());
+
+    let mut runner = PlayerVitals::new_full(-58.0);
+    assert!(runner.add_exhaustion(4.2));
+    assert!(runner.saturation < 5.0);
+
+    let pose_pkt = sky_protocol::entities::encode_entity_pose_and_flags(101, true, false);
+    assert_eq!(*pose_pkt.last().unwrap(), 0xFF);
 }

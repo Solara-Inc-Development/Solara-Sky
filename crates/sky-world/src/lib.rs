@@ -5,6 +5,7 @@ pub mod anvil;
 pub mod biomes;
 pub mod generated_blocks;
 pub mod lighting;
+pub mod mining;
 pub mod structures;
 pub mod terrain;
 

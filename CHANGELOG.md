@@ -4,6 +4,16 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
+## [Phase 11 — Block Hardness, Tool Tiers, Crack Stages, Durability & Sneak/Sprint Sync] — 2026-12-02
+### Added
+- Added `crates/sky-world/src/mining.rs` with MC `26.3` block hardness, `VANILLA_NETWORK_TAGS`-backed `mineable/*` + `needs_*_tool` harvest gating (`diamond_ore` requires Iron+ pickaxe; `bedrock` unbreakable), per-tick speed math, and `0..=9` crack-stage calculation.
+- Added server-side `ActiveMining` progress tracking in `sky-server` (`world_state.rs`, `tick.rs`, `net.rs`), broadcasting `s2c::BLOCK_DESTRUCTION` (`0x05`) crack stages to nearby players and rejecting impossibly fast Survival breaks.
+- Added `damage: u16` durability tracking on `ItemStack` (`sky-inventory`), wear on block break / melee / bow / shield / armor hits, and `minecraft:damage` (`id = 3`) component patching in `s2c::SET_PLAYER_INVENTORY` (`0x6E`).
+- Added `c2s::PLAYER_INPUT` (`0x2B`) sneak/sprint decoding, `s2c::SET_ENTITY_DATA` (`0x65`) crouch/sprint pose & shared flag broadcasts, and Vanilla sprint hunger exhaustion (`PlayerVitals::add_exhaustion`).
+- Expanded test suite to **`41/41`** passing tests (`0` warnings).
+
+---
+
 ## [Unreleased — 45-Phase Playable-First Master Plan] — 2026-11-29
 ### Changed
 - Re-planned the roadmap from `Phase 0–30` to `Phase 0–45`, grouped into `7` stages (`Stage 0`–`Stage 6`). Stage 1 (`Phases 11–18`) now targets a fully playable survival server first.

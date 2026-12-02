@@ -22,16 +22,16 @@ cargo build --release --bin solara-sky
 
 ---
 
-## 2. Current Automated Test Results (`Phase 10` Baseline)
+## 2. Current Automated Test Results (`Phase 11` Baseline)
 
-**Total Passing Tests:** **`39 / 39`** (`0` failures, `0` warnings on `rustc 1.100.0` across Linux `x86_64` and Windows `x86_64`)
+**Total Passing Tests:** **`41 / 41`** (`0` failures, `0` warnings on `rustc 1.100.0` across Linux `x86_64` and Windows `x86_64`)
 
 | Crate / Target | Tests | Validated Subsystems |
 | :--- | :---: | :--- |
 | `sky-data` | `2` | Generated MC `26.3` (`777`) item, entity, sound, particle & mob effect lookups |
-| `sky-protocol` | `15` | `VarInt`/`VarLong`, network NBT, zlib frame bounds, `AES-128-CFB8` stream crypto, offline UUIDv3, `LoginFinished` `26.3` `session_id`, BungeeCord & Velocity `HMAC-SHA256` forwarding, `PlayLogin` `26.3`, survival/inventory/`WorldClock`/suggestion codecs |
-| `sky-world` | `7` | `PalettedBlocks` bit-storage promotion, `5`-biome terrain & structure generation, `24`-section Sky/Block BFS lighting (`torch` `14`, `glowstone` `15`), Anvil `.mca` round-trip persistence |
-| `sky-inventory` | `1` | Stack merging, tool max-stack sizing & multi-step Survival recipe crafting |
+| `sky-protocol` | `15` | `VarInt`/`VarLong`, network NBT, zlib frame bounds, `AES-128-CFB8` stream crypto, offline UUIDv3, `LoginFinished` `26.3` `session_id`, BungeeCord & Velocity `HMAC-SHA256` forwarding, `PlayLogin` `26.3`, survival/inventory/`WorldClock`/suggestion codecs, `BLOCK_DESTRUCTION`, `PLAYER_INPUT` & `SET_ENTITY_DATA` |
+| `sky-world` | `8` | `PalettedBlocks` bit-storage promotion, `5`-biome terrain & structure generation, `24`-section Sky/Block BFS lighting (`torch` `14`, `glowstone` `15`), Anvil `.mca` round-trip persistence, and `mining` hardness/harvest/crack-stage math |
+| `sky-inventory` | `2` | Stack merging, tool max-stack sizing, durability depletion/breakage & multi-step Survival recipe crafting |
 | `sky-block-entity` | `2` | `27`-slot `ChestBlockEntity` deposit/withdraw/drain & `FurnaceBlockEntity` `200`-tick ore/gold/food smelting |
 | `sky-effects` | `1` | Status effect duration ticking, `Regeneration` healing cadence, `Strength` bonus & `Resistance` mitigation |
 | `sky-entity` | `2` | Fall damage, `10`-tick hurt immunity, food consumption, hostile Zombie pursuit AI & ore loot drops |

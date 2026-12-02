@@ -1,12 +1,13 @@
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
 
-/// Survival health, hunger, saturation, hurt invulnerability, fall-damage, and XP state.
+/// Survival health, hunger, saturation, exhaustion, hurt invulnerability, fall-damage, and XP state.
 #[derive(Debug, Clone, Copy)]
 pub struct PlayerVitals {
     pub health: f32,
     pub food: i32,
     pub saturation: f32,
+    pub exhaustion: f32,
     pub fall_distance: f32,
     pub last_y: f64,
     pub hurt_invuln_ticks: u8,
@@ -37,6 +38,7 @@ impl PlayerVitals {
             health: MAX_HEALTH,
             food: MAX_FOOD,
             saturation: 5.0,
+            exhaustion: 0.0,
             fall_distance: 0.0,
             last_y: spawn_y,
             hurt_invuln_ticks: 0,
@@ -141,6 +143,27 @@ impl PlayerVitals {
         } else {
             0.0
         }
+    }
+
+    /// Accumulates Vanilla hunger exhaustion (`4.0` exhaustion drains `1.0` saturation or `1` food).
+    /// Returns `true` if `food` or `saturation` changed and should be synced via `SET_HEALTH`.
+    pub fn add_exhaustion(&mut self, amount: f32) -> bool {
+        if amount <= 0.0 || self.is_dead() {
+            return false;
+        }
+        self.exhaustion = (self.exhaustion + amount).min(40.0);
+        let mut changed = false;
+        while self.exhaustion >= 4.0 {
+            self.exhaustion -= 4.0;
+            if self.saturation > 0.0 {
+                self.saturation = (self.saturation - 1.0).max(0.0);
+                changed = true;
+            } else if self.food > 0 {
+                self.food -= 1;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Advances invulnerability timer and natural survival health regeneration (`food >= 18`).

@@ -1,11 +1,11 @@
 # FEATURES.md — Solara-Sky Feature Matrix
 
 > **Target Minecraft Version:** Java Edition **`26.3`** (*Wilderness Bound*, Protocol **`777`**)  
-> **Current Baseline:** `Phase 10 Complete`
+> **Current Baseline:** `Phase 11 Complete`
 
 ---
 
-## 1. Implemented & Verified Features (`Phases 0–10`)
+## 1. Implemented & Verified Features (`Phases 0–11`)
 
 ### Networking, Auth & Proxy Support
 - [x] Server List Ping (`Status` JSON + latency `Ping`/`Pong` + plugin MOTD hook)
@@ -34,6 +34,7 @@
 - [x] Persistent `27`-slot `Chest` & ticking `Furnace` (`raw_iron`, `raw_gold`, `sand`, `cobblestone`, `beef`, `porkchop`)
 - [x] `30` Survival crafting recipes (`/craft`, `/recipes`), XP levels (`SET_EXPERIENCE`, `/xp`), Status Potion Effects (`Speed`, `Strength`, `Regeneration`, `Resistance`, `Night Vision`), and Golden Apples
 - [x] Interactive `oak_door` toggling, `ladder` fall-reset, `red_bed` personal respawn & night-skip, `26.3` `WorldClock` (`/time`), and Rain (`/weather`)
+- [x] **Phase 11 Survival Mechanics:** Data-driven block hardness & harvest tool tiers (`VANILLA_NETWORK_TAGS`), `s2c::BLOCK_DESTRUCTION` (`0x05`) crack stages (`0..=9`), anti-fast-break validation, `ItemStack::damage` durability wear synced via `minecraft:damage` (`id = 3`), and `c2s::PLAYER_INPUT` (`0x2B`) sneak/sprint pose & hunger exhaustion sync
 
 ### Server Administration & Plugins
 - [x] Folia-style regionized tick scheduler + `/tps` (`5s`/`1m` TPS & avg/`p95` MSPT profiler)
@@ -45,7 +46,6 @@
 ## 2. Partially Implemented Mechanics (Scoped for Upcoming Phases)
 
 - **Containers & Crafting:** Currently operated via right-click interaction and `/craft`; full `OPEN_SCREEN` / `CONTAINER_CLICK` interactive windows arrive in **Phase 12** and all `1,200+` Vanilla recipes (loaded at runtime from local official data) in **Phase 13**.
-- **Block Breaking:** Currently finishes immediately on `STOP_DESTROY_BLOCK`; per-block hardness validation, crack stages (`0..9`), and item durability arrive in **Phase 11**.
 - **Fluids:** Static water basins are generated; dynamic flowing water/lava (`0..7`) and buckets arrive in **Phase 15**.
 
 ---

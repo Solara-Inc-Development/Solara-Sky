@@ -133,15 +133,17 @@ impl PlayerInventory {
         }
         let max_stack = stack.max_stack_size();
 
-        // 1. Merge into matching partial stacks
-        for slot in &mut self.main {
-            if slot.item_id == stack.item_id && slot.count < max_stack {
-                let space = max_stack - slot.count;
-                let moved = space.min(stack.count);
-                slot.count += moved;
-                stack.count -= moved;
-                if stack.count == 0 {
-                    return ItemStack::EMPTY;
+        // 1. Merge into matching undamaged partial stacks
+        if stack.damage == 0 && max_stack > 1 {
+            for slot in &mut self.main {
+                if slot.item_id == stack.item_id && slot.damage == 0 && slot.count < max_stack {
+                    let space = max_stack - slot.count;
+                    let moved = space.min(stack.count);
+                    slot.count += moved;
+                    stack.count -= moved;
+                    if stack.count == 0 {
+                        return ItemStack::EMPTY;
+                    }
                 }
             }
         }
@@ -150,7 +152,7 @@ impl PlayerInventory {
         for slot in &mut self.main {
             if slot.is_empty() {
                 let moved = max_stack.min(stack.count);
-                *slot = ItemStack::new(stack.item_id, moved);
+                *slot = ItemStack::with_damage(stack.item_id, moved, stack.damage);
                 stack.count -= moved;
                 if stack.count == 0 {
                     return ItemStack::EMPTY;
@@ -171,8 +173,28 @@ impl PlayerInventory {
     pub fn equip_armor(&mut self, piece: ItemStack) -> Option<(usize, ItemStack)> {
         let (armor_idx, _) = piece.armor_slot_and_defense()?;
         let prev = self.armor[armor_idx];
-        self.armor[armor_idx] = ItemStack::new(piece.item_id, 1);
+        self.armor[armor_idx] = ItemStack::with_damage(piece.item_id, 1, piece.damage);
         Some((armor_idx, prev))
+    }
+
+    /// Applies durability wear to the active main-hand hotbar slot (`0..9`).
+    /// Returns `Some((slot_idx, updated_stack, broke))` when the held item is damageable.
+    pub fn damage_held_item(&mut self, amount: u16) -> Option<(usize, ItemStack, bool)> {
+        let idx = self.selected_hotbar.min(HOTBAR_SLOTS - 1);
+        let broke = self.main[idx].apply_durability_loss(amount)?;
+        Some((idx, self.main[idx], broke))
+    }
+
+    /// Applies durability wear to all equipped armor pieces (`36..40` wire slots).
+    /// Returns `(wire_slot, updated_stack, broke)` for each worn piece.
+    pub fn damage_armor_pieces(&mut self, amount: u16) -> Vec<(usize, ItemStack, bool)> {
+        let mut updates = Vec::new();
+        for (idx, piece) in self.armor.iter_mut().enumerate() {
+            if let Some(broke) = piece.apply_durability_loss(amount) {
+                updates.push((36 + idx, *piece, broke));
+            }
+        }
+        updates
     }
 
     /// Total equipped armor defense points (`0..=20`).

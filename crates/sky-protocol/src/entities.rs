@@ -148,6 +148,35 @@ pub fn encode_remove_entities(entity_ids: &[i32]) -> Vec<u8> {
     w.into_inner()
 }
 
+/// Bytecode-verified MC `26.3` `ClientboundSetEntityDataPacket` (`s2c::SET_ENTITY_DATA = 0x65`)
+/// syncing `Entity.DATA_SHARED_FLAGS_ID` (`index 0`, `BYTE` serializer `0`: `0x02` sneak, `0x08` sprint)
+/// and `Entity.DATA_POSE` (`index 6`, `POSE` serializer `20`: `0 = STANDING`, `5 = CROUCHING`).
+pub fn encode_entity_pose_and_flags(entity_id: i32, sneaking: bool, sprinting: bool) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16);
+    w.write_varint(entity_id);
+
+    // Entry 0: DATA_SHARED_FLAGS_ID (index = 0, EntityDataSerializers.BYTE = 0)
+    let mut shared_flags = 0u8;
+    if sneaking {
+        shared_flags |= 0x02; // FLAG_SHIFT_KEY_DOWN (1 << 1)
+    }
+    if sprinting {
+        shared_flags |= 0x08; // FLAG_SPRINTING (1 << 3)
+    }
+    w.write_u8(0);
+    w.write_varint(0);
+    w.write_u8(shared_flags);
+
+    // Entry 6: DATA_POSE (index = 6, EntityDataSerializers.POSE = 20)
+    w.write_u8(6);
+    w.write_varint(20);
+    w.write_varint(if sneaking { 5 } else { 0 }); // Pose.CROUCHING = 5, Pose.STANDING = 0
+
+    // EOF_MARKER
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +191,16 @@ mod tests {
         assert_eq!(parsed_uid, uid);
         assert_eq!(etype, ENTITY_TYPE_PLAYER);
         assert_eq!(pos, [8.0, -58.0, 8.0]);
+
+        let meta = encode_entity_pose_and_flags(42, true, false);
+        let mut mr = PacketReader::new(&meta);
+        assert_eq!(mr.read_varint().unwrap(), 42);
+        assert_eq!(mr.read_u8().unwrap(), 0); // DATA_SHARED_FLAGS_ID
+        assert_eq!(mr.read_varint().unwrap(), 0); // BYTE serializer
+        assert_eq!(mr.read_u8().unwrap(), 0x02); // FLAG_SHIFT_KEY_DOWN
+        assert_eq!(mr.read_u8().unwrap(), 6); // DATA_POSE
+        assert_eq!(mr.read_varint().unwrap(), 20); // POSE serializer
+        assert_eq!(mr.read_varint().unwrap(), 5); // Pose.CROUCHING
+        assert_eq!(mr.read_u8().unwrap(), 0xFF); // EOF_MARKER
     }
 }
