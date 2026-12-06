@@ -165,4 +165,25 @@ fn cross_crate_survival_crafting_ores_lua_and_worldgen_integration() {
 
     let pose_pkt = sky_protocol::entities::encode_entity_pose_and_flags(101, true, false);
     assert_eq!(*pose_pkt.last().unwrap(), 0xFF);
+
+    // Phase 14: Generated block property schemas, parse_block_state_spec, and placement/light emission
+    let parsed_stair = sky_world::generated_blocks::parse_block_state_spec(
+        "oak_stairs[facing=east,half=top,shape=outer_left,waterlogged=false]",
+    )
+    .expect("parse oak_stairs state spec");
+    assert_eq!(
+        sky_world::generated_blocks::state_property(parsed_stair, "facing"),
+        Some("east")
+    );
+    assert_eq!(
+        sky_world::generated_blocks::state_property(parsed_stair, "half"),
+        Some("top")
+    );
+    assert_eq!(
+        sky_world::generated_blocks::state_property(parsed_stair, "shape"),
+        Some("outer_left")
+    );
+    let lantern_st =
+        sky_world::generated_blocks::parse_block_state_spec("lantern[hanging=true]").unwrap();
+    assert_eq!(sky_world::lighting::block_emission(lantern_st), 15);
 }

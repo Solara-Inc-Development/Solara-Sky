@@ -288,6 +288,15 @@ impl TerrainGenerator {
         }
 
         // Preserve the iconic spawn plaza in chunk (0, 0)
+        let chunk_biome_id = if pos.x == 0 && pos.z == 0 {
+            SurfaceBiome::Plains.protocol_id()
+        } else {
+            biomes[7 * 16 + 7].protocol_id()
+        };
+        for sec in &mut chunk.sections {
+            sec.set_biome_id(chunk_biome_id);
+        }
+
         if pos.x == 0 && pos.z == 0 {
             for lz in 4..=11 {
                 for lx in 4..=11 {

@@ -29,4 +29,16 @@ impl SurfaceBiome {
             Self::Plains
         }
     }
+
+    /// Official MC `26.3` `minecraft:worldgen/biome` synchronized registry ID (`synchronized_registries.json`).
+    #[inline]
+    pub const fn protocol_id(self) -> u32 {
+        match self {
+            Self::Plains => 41,
+            Self::Forest => 22,
+            Self::Desert => 15,
+            Self::SnowyTaiga => 49,
+            Self::RockyPeaks => 52,
+        }
+    }
 }

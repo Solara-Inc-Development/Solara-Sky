@@ -44,10 +44,14 @@ struct BlockStateEntry {
     id: u32,
     #[serde(default)]
     default: bool,
+    #[serde(default)]
+    properties: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct BlockEntry {
+    #[serde(default)]
+    properties: BTreeMap<String, Vec<String>>,
     states: Vec<BlockStateEntry>,
 }
 
@@ -140,7 +144,11 @@ pub fn generate_blocks_rs(
         None => 0,
     };
 
-    let mut rows: Vec<(u32, u32, u32, String)> = Vec::with_capacity(blocks.len());
+    let mut schemas: Vec<Vec<(String, Vec<String>)>> = vec![Vec::new()];
+    let mut schema_lookup: BTreeMap<Vec<(String, Vec<String>)>, u16> = BTreeMap::new();
+    schema_lookup.insert(Vec::new(), 0);
+
+    let mut rows: Vec<(u32, u32, u32, u16, String)> = Vec::with_capacity(blocks.len());
     let mut total_states = 0usize;
 
     for (name, entry) in &blocks {
@@ -153,7 +161,45 @@ pub fn generate_blocks_rs(
             .find(|s| s.default)
             .map(|s| s.id)
             .unwrap_or(min_id);
-        rows.push((min_id, max_id, default_id, name.clone()));
+
+        let schema: Vec<(String, Vec<String>)> = entry
+            .properties
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+
+        if !schema.is_empty() {
+            for st in &entry.states {
+                let mut expected_offset = 0u32;
+                for (prop_name, values) in &schema {
+                    let val = st.properties.get(prop_name).with_context(|| {
+                        format!("missing property {prop_name} on state {} of {name}", st.id)
+                    })?;
+                    let idx =
+                        values.iter().position(|v| v == val).with_context(|| {
+                            format!("unknown value {val} for {prop_name} on {name}")
+                        })? as u32;
+                    expected_offset = expected_offset * (values.len() as u32) + idx;
+                }
+                anyhow::ensure!(
+                    st.id == min_id + expected_offset,
+                    "block {name} state {} did not match alphabetical mixed-radix offset {}",
+                    st.id,
+                    min_id + expected_offset
+                );
+            }
+        }
+
+        let schema_idx = if let Some(&idx) = schema_lookup.get(&schema) {
+            idx
+        } else {
+            let idx = u16::try_from(schemas.len()).context("too many block property schemas")?;
+            schemas.push(schema.clone());
+            schema_lookup.insert(schema, idx);
+            idx
+        };
+
+        rows.push((min_id, max_id, default_id, schema_idx, name.clone()));
     }
     rows.sort_by_key(|r| r.0);
 
@@ -175,19 +221,33 @@ pub fn generate_blocks_rs(
     writeln!(out, "pub const TOTAL_BLOCK_STATES: usize = {total_states};")?;
     writeln!(
         out,
+        "pub const TOTAL_PROPERTY_SCHEMAS: usize = {};",
+        schemas.len()
+    )?;
+    writeln!(
+        out,
         "pub const TOTAL_REGISTRIES: usize = {total_registries};\n"
     )?;
+
+    writeln!(out, "#[derive(Debug, Clone, Copy, PartialEq, Eq)]")?;
+    writeln!(out, "pub struct BlockPropSpec {{")?;
+    writeln!(out, "    pub name: &'static str,")?;
+    writeln!(out, "    pub values: &'static [&'static str],")?;
+    writeln!(out, "}}\n")?;
 
     writeln!(out, "#[derive(Debug, Clone, Copy, PartialEq, Eq)]")?;
     writeln!(out, "pub struct BlockRange {{")?;
     writeln!(out, "    pub min_state_id: u32,")?;
     writeln!(out, "    pub max_state_id: u32,")?;
     writeln!(out, "    pub default_state_id: u32,")?;
+    writeln!(out, "    pub schema_idx: u16,")?;
     writeln!(out, "    pub name: &'static str,")?;
     writeln!(out, "}}\n")?;
 
     let featured = [
         ("AIR", "minecraft:air"),
+        ("CAVE_AIR", "minecraft:cave_air"),
+        ("VOID_AIR", "minecraft:void_air"),
         ("STONE", "minecraft:stone"),
         ("GRASS_BLOCK", "minecraft:grass_block"),
         ("DIRT", "minecraft:dirt"),
@@ -204,17 +264,41 @@ pub fn generate_blocks_rs(
     ];
     writeln!(out, "pub mod default_state {{")?;
     for (const_name, key) in featured {
-        if let Some((_, _, def_id, _)) = rows.iter().find(|r| r.3 == key) {
+        if let Some((_, _, def_id, _, _)) = rows.iter().find(|r| r.4 == key) {
             writeln!(out, "    pub const {const_name}: u32 = {def_id};")?;
         }
     }
     writeln!(out, "}}\n")?;
 
+    writeln!(out, "pub static PROPERTY_SCHEMAS: &[&[BlockPropSpec]] = &[")?;
+    for schema in &schemas {
+        if schema.is_empty() {
+            writeln!(out, "    &[],")?;
+        } else {
+            writeln!(out, "    &[")?;
+            for (pname, vals) in schema {
+                write!(
+                    out,
+                    "        BlockPropSpec {{ name: \"{pname}\", values: &["
+                )?;
+                for (i, v) in vals.iter().enumerate() {
+                    if i > 0 {
+                        write!(out, ", ")?;
+                    }
+                    write!(out, "\"{v}\"")?;
+                }
+                writeln!(out, "] }},")?;
+            }
+            writeln!(out, "    ],")?;
+        }
+    }
+    writeln!(out, "];\n")?;
+
     writeln!(out, "pub static BLOCK_RANGES: &[BlockRange] = &[")?;
-    for (min_id, max_id, default_id, name) in &rows {
+    for (min_id, max_id, default_id, schema_idx, name) in &rows {
         writeln!(
             out,
-            "    BlockRange {{ min_state_id: {min_id}, max_state_id: {max_id}, default_state_id: {default_id}, name: \"{name}\" }},"
+            "    BlockRange {{ min_state_id: {min_id}, max_state_id: {max_id}, default_state_id: {default_id}, schema_idx: {schema_idx}, name: \"{name}\" }},"
         )?;
     }
     writeln!(out, "];\n")?;
@@ -237,12 +321,133 @@ pub fn generate_blocks_rs(
 
     writeln!(
         out,
-        "pub fn default_state_by_name(name: &str) -> Option<u32> {{"
+        "pub fn block_by_name(name: &str) -> Option<&'static BlockRange> {{"
     )?;
     writeln!(
         out,
-        "    BLOCK_RANGES.iter().find(|r| r.name == name).map(|r| r.default_state_id)"
+        "    let bare = name.strip_prefix(\"minecraft:\").unwrap_or(name);"
     )?;
+    writeln!(
+        out,
+        "    BLOCK_RANGES.iter().find(|r| r.name.strip_prefix(\"minecraft:\").unwrap_or(r.name) == bare)"
+    )?;
+    writeln!(out, "}}\n")?;
+
+    writeln!(
+        out,
+        "pub fn default_state_by_name(name: &str) -> Option<u32> {{"
+    )?;
+    writeln!(out, "    block_by_name(name).map(|r| r.default_state_id)")?;
+    writeln!(out, "}}\n")?;
+
+    writeln!(out, "pub fn is_air_state(state_id: u32) -> bool {{")?;
+    writeln!(
+        out,
+        "    matches!(block_by_state_id(state_id).map(|b| b.name), Some(\"minecraft:air\" | \"minecraft:cave_air\" | \"minecraft:void_air\"))"
+    )?;
+    writeln!(out, "}}\n")?;
+
+    writeln!(
+        out,
+        "pub fn block_properties_schema(state_id: u32) -> &'static [BlockPropSpec] {{"
+    )?;
+    writeln!(
+        out,
+        "    block_by_state_id(state_id).and_then(|b| PROPERTY_SCHEMAS.get(usize::from(b.schema_idx)).copied()).unwrap_or(&[])"
+    )?;
+    writeln!(out, "}}\n")?;
+
+    writeln!(
+        out,
+        "pub fn state_property(state_id: u32, prop: &str) -> Option<&'static str> {{"
+    )?;
+    writeln!(out, "    let block = block_by_state_id(state_id)?;")?;
+    writeln!(
+        out,
+        "    let schema = *PROPERTY_SCHEMAS.get(usize::from(block.schema_idx))?;"
+    )?;
+    writeln!(out, "    if schema.is_empty() {{ return None; }}")?;
+    writeln!(out, "    let mut rem = state_id - block.min_state_id;")?;
+    writeln!(out, "    let mut chosen = None;")?;
+    writeln!(out, "    for spec in schema.iter().rev() {{")?;
+    writeln!(out, "        let radix = spec.values.len() as u32;")?;
+    writeln!(out, "        let digit = (rem % radix) as usize;")?;
+    writeln!(out, "        rem /= radix;")?;
+    writeln!(out, "        if spec.name == prop {{")?;
+    writeln!(out, "            chosen = spec.values.get(digit).copied();")?;
+    writeln!(out, "        }}")?;
+    writeln!(out, "    }}")?;
+    writeln!(out, "    chosen")?;
+    writeln!(out, "}}\n")?;
+
+    writeln!(
+        out,
+        "pub fn with_state_property(state_id: u32, prop: &str, value: &str) -> Option<u32> {{"
+    )?;
+    writeln!(out, "    let block = block_by_state_id(state_id)?;")?;
+    writeln!(
+        out,
+        "    let schema = *PROPERTY_SCHEMAS.get(usize::from(block.schema_idx))?;"
+    )?;
+    writeln!(out, "    if schema.is_empty() {{ return None; }}")?;
+    writeln!(out, "    let mut digits = [0u32; 16];")?;
+    writeln!(out, "    if schema.len() > digits.len() {{ return None; }}")?;
+    writeln!(out, "    let mut rem = state_id - block.min_state_id;")?;
+    writeln!(out, "    let mut matched = false;")?;
+    writeln!(
+        out,
+        "    for (i, spec) in schema.iter().enumerate().rev() {{"
+    )?;
+    writeln!(out, "        let radix = spec.values.len() as u32;")?;
+    writeln!(out, "        let mut digit = rem % radix;")?;
+    writeln!(out, "        rem /= radix;")?;
+    writeln!(out, "        if spec.name == prop {{")?;
+    writeln!(
+        out,
+        "            digit = spec.values.iter().position(|&v| v == value)? as u32;"
+    )?;
+    writeln!(out, "            matched = true;")?;
+    writeln!(out, "        }}")?;
+    writeln!(out, "        digits[i] = digit;")?;
+    writeln!(out, "    }}")?;
+    writeln!(out, "    if !matched {{ return None; }}")?;
+    writeln!(out, "    let mut new_off = 0u32;")?;
+    writeln!(out, "    for (i, spec) in schema.iter().enumerate() {{")?;
+    writeln!(
+        out,
+        "        new_off = new_off * (spec.values.len() as u32) + digits[i];"
+    )?;
+    writeln!(out, "    }}")?;
+    writeln!(out, "    Some(block.min_state_id + new_off)")?;
+    writeln!(out, "}}\n")?;
+
+    writeln!(
+        out,
+        "pub fn parse_block_state_spec(spec: &str) -> Option<u32> {{"
+    )?;
+    writeln!(out, "    let trimmed = spec.trim();")?;
+    writeln!(
+        out,
+        "    if let Some((base, rest)) = trimmed.split_once('[') {{"
+    )?;
+    writeln!(out, "        let props_str = rest.strip_suffix(']')?;")?;
+    writeln!(
+        out,
+        "        let mut state = default_state_by_name(base.trim())?;"
+    )?;
+    writeln!(out, "        if !props_str.trim().is_empty() {{")?;
+    writeln!(out, "            for pair in props_str.split(',') {{")?;
+    writeln!(out, "                let (k, v) = pair.split_once('=')?;")?;
+    writeln!(
+        out,
+        "                state = with_state_property(state, k.trim(), v.trim())?;"
+    )?;
+    writeln!(out, "            }}")?;
+    writeln!(out, "        }}")?;
+    writeln!(out, "        Some(state)")?;
+    writeln!(out, "    }} else {{")?;
+    writeln!(out, "        default_state_by_name(trimmed)")?;
+    writeln!(out, "    }}")?;
     writeln!(out, "}}")?;
 
     Ok(out)

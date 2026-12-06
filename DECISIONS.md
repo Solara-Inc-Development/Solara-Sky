@@ -40,6 +40,10 @@ This document records key technical decisions and the engineering reasoning behi
 - **Decision:** Do not import or port source code from third-party Minecraft reimplementations whose provenance may include decompiled Mojang code, regardless of their stated open-source license. General-purpose crates from `crates.io` remain allowed.
 - **Reasoning:** An open-source license on a derivative work does not remove Mojang's rights; importing such code could taint this project and expose it to takedown.
 
+## ADR-010: Deduplicated Mixed-Radix Property Schemas for All `35,723` Block States
+- **Decision (Phase 14):** Generate `117` deduplicated alphabetical `PROPERTY_SCHEMAS` in `tools/mc-codegen` with a `u16` `schema_idx` per `BlockRange`, verifying at codegen time that all `35,723` block states follow exact mixed-radix Cartesian offsets.
+- **Reasoning:** Enables `O(1)`, zero-allocation `state_property`, `with_state_property`, and `parse_block_state_spec` across all `1,286` MC `26.3` blocks using only ~4 KB of static table data instead of bloating binary size with `35,723` string maps.
+
 ---
 
 > **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**

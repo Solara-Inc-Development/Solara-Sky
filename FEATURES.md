@@ -1,11 +1,11 @@
 # FEATURES.md — Solara-Sky Feature Matrix
 
 > **Target Minecraft Version:** Java Edition **`26.3`** (*Wilderness Bound*, Protocol **`777`**)  
-> **Current Baseline:** `Phase 13 Complete`
+> **Current Baseline:** `Phase 14 Complete`
 
 ---
 
-## 1. Implemented & Verified Features (`Phases 0–13`)
+## 1. Implemented & Verified Features (`Phases 0–14`)
 
 ### Networking, Auth & Proxy Support
 - [x] Server List Ping (`Status` JSON + latency `Ping`/`Pong` + plugin MOTD hook)
@@ -37,6 +37,7 @@
 - [x] **Phase 11 Survival Mechanics:** Data-driven block hardness & harvest tool tiers (`VANILLA_NETWORK_TAGS`), `s2c::BLOCK_DESTRUCTION` (`0x05`) crack stages (`0..=9`), anti-fast-break validation, `ItemStack::damage` durability wear synced via `minecraft:damage` (`id = 3`), and `c2s::PLAYER_INPUT` (`0x2B`) sneak/sprint pose & hunger exhaustion sync
 - [x] **Phase 12 Container Windows & GUIs:** Full MC `26.3` container window protocol (`s2c::OPEN_SCREEN` `0x3C`, `CONTAINER_SET_CONTENT` `0x12`, `CONTAINER_SET_SLOT` `0x14`, `CONTAINER_SET_DATA` `0x13`, `CONTAINER_CLOSE` `0x11`, `c2s::CONTAINER_CLICK` `0x12`, `c2s::CONTAINER_CLOSE` `0x13`), supporting `3x3` Crafting Table, `27`-slot Chest / `54`-slot Double Chest, Furnace / Smoker / Blast Furnace with live burn/cook progress streaming, and server-authoritative `PICKUP`, `QUICK_MOVE`, `SWAP`, `CLONE`, `THROW`, `QUICK_CRAFT` drag-split, and `PICKUP_ALL` click handling
 - [x] **Phase 13 Runtime Data-Pack Loader & Recipe Book:** Enforces `eula=true` (`eula.txt`); loads `data/minecraft/{tags/item,recipe,loot_table/blocks}` at runtime from the server admin's local official data folder or `.jar`/`.zip` (`--vanilla-data` / `SOLARA_VANILLA_DATA` / `vanilla_data_path`, zero Mojang files in Git), loading `1,669+` shaped/shapeless/smelting/blasting/smoking/campfire/stonecutting recipes, `236+` recursive item tags, and `1,187+` block loot tables with tool/silk-touch/fortune conditions, plus `s2c::RECIPE_BOOK_SETTINGS` (`0x4D`), `RECIPE_BOOK_ADD` (`0x4B`), `RECIPE_BOOK_REMOVE` (`0x4C`), `PLACE_GHOST_RECIPE` (`0x40`), and `c2s::PLACE_RECIPE` (`0x27`) grid auto-fill
+- [x] **Phase 14 Full Block-State Placement & Neighbor Connections:** Generated `117` alphabetical mixed-radix `PROPERTY_SCHEMAS` across all `1,286` blocks (`35,723` states) + `/setblock <x> <y> <z> block[prop=val,...]`; server-side `resolve_block_placement` for Stairs (`facing`, `half`, `straight`/`inner_*`/`outer_*` corner snapping), Slabs (`bottom`/`top`/`double` merging + `2x` drops), Fences/Walls/Glass Panes & Iron Bars dynamic neighbor connections, 2-block Doors (`hinge` + paired toggle/break), 2-block Beds (paired place/break + sleep), Trapdoors & Fence Gates, standing & `wall_torch`es (`14` light), hanging/standing Lanterns (`15` light), Log/Pillar `axis` (`x`/`y`/`z`), `waterlogged=true` placement in water, and paired `54`-slot Double Chests (`MenuKind::DoubleChest`)
 
 ### Server Administration & Plugins
 - [x] Folia-style regionized tick scheduler + `/tps` (`5s`/`1m` TPS & avg/`p95` MSPT profiler)
@@ -47,12 +48,11 @@
 
 ## 2. Partially Implemented Mechanics (Scoped for Upcoming Phases)
 
-- **Containers & Crafting:** Interactive `OPEN_SCREEN` / `CONTAINER_CLICK` windows (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace) are active with the `30` core recipes; all `1,200+` Vanilla recipes and block loot tables (loaded at runtime from local official data) arrive in **Phase 13**.
-- **Fluids:** Static water basins are generated; dynamic flowing water/lava (`0..7`) and buckets arrive in **Phase 15**.
+- **Fluids:** Static water basins are generated and support `waterlogged=true` block placement; dynamic flowing water/lava (`0..7`), buckets, cobble/obsidian generation, and drowning arrive in **Phase 15**.
 
 ---
 
-## 3. Planned Features (`Phases 11–45`)
+## 3. Planned Features (`Phases 15–45`)
 
 See [PHASES.md](./PHASES.md) and [ROADMAP.md](./ROADMAP.md) for the complete `35`-phase, 6-stage plan. **Stage 1 (`Phases 11–18`)** makes the server fully playable first (mining/durability, real container windows, all Vanilla recipes, block shapes, fluids, sounds, singleplayer loopback, enchanting & farming). Later stages cover Enchanting/Anvils, full Redstone + Pistons/Hoppers/TNT, Farming/Breeding/Fishing, Boats/Minecarts/Mounts/Elytra, Brewing (`40` effects), The Nether + Wither, The End + Ender Dragon, all `50+` Overworld/Cave biomes, Villages/Trading/Raids, Monuments/Ancient Cities (`Warden`)/Trial Chambers (`Mace`), Advancements/Scoreboards/Loot Tables, and extreme SIMD/Folia optimization.
 

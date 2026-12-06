@@ -64,26 +64,49 @@ fn get_nibble(sections: &[[u8; 2048]], ry: usize, x: usize, z: usize) -> u8 {
 
 #[inline]
 fn light_opacity(state_id: u32) -> u8 {
-    if state_id == generated_blocks::default_state::AIR
+    if generated_blocks::is_air_state(state_id)
         || state_id == generated_blocks::default_state::GLASS
     {
-        0
-    } else if state_id == generated_blocks::default_state::OAK_LEAVES {
+        return 0;
+    }
+    if state_id == generated_blocks::default_state::WATER {
+        return 2;
+    }
+    let bare = crate::placement::bare_block_name(state_id);
+    if bare.ends_with("_leaves") {
         1
-    } else if state_id == generated_blocks::default_state::WATER {
-        2
-    } else if let Some(b) = generated_blocks::block_by_state_id(state_id)
-        && matches!(
-            b.name,
-            "minecraft:torch"
-                | "minecraft:ladder"
-                | "minecraft:oak_door"
-                | "minecraft:red_bed"
-                | "minecraft:birch_leaves"
-                | "minecraft:spruce_leaves"
+    } else if bare == "glass"
+        || bare.ends_with("_stained_glass")
+        || crate::placement::is_door_name(bare)
+        || crate::placement::is_trapdoor_name(bare)
+        || crate::placement::is_stairs_name(bare)
+        || (crate::placement::is_slab_name(bare)
+            && generated_blocks::state_property(state_id, "type") != Some("double"))
+        || crate::placement::is_fence_name(bare)
+        || crate::placement::is_fence_gate_name(bare)
+        || crate::placement::is_wall_name(bare)
+        || crate::placement::is_pane_or_bars_name(bare)
+        || crate::placement::is_bed_name(bare)
+        || crate::placement::is_chest_name(bare)
+        || matches!(
+            bare,
+            "torch"
+                | "wall_torch"
+                | "soul_torch"
+                | "soul_wall_torch"
+                | "redstone_torch"
+                | "redstone_wall_torch"
+                | "lantern"
+                | "soul_lantern"
+                | "ladder"
+                | "short_grass"
+                | "tall_grass"
+                | "fern"
+                | "dandelion"
+                | "poppy"
         )
     {
-        u8::from(b.name.ends_with("_leaves"))
+        0
     } else {
         15
     }
@@ -91,14 +114,12 @@ fn light_opacity(state_id: u32) -> u8 {
 
 #[inline]
 pub fn block_emission(state_id: u32) -> u8 {
-    if state_id == generated_blocks::default_state::GLOWSTONE {
-        15
-    } else if generated_blocks::block_by_state_id(state_id)
-        .is_some_and(|b| b.name == "minecraft:torch")
-    {
-        14
-    } else {
-        0
+    match crate::placement::bare_block_name(state_id) {
+        "glowstone" | "lantern" | "sea_lantern" | "jack_o_lantern" | "shroomlight" => 15,
+        "torch" | "wall_torch" | "end_rod" => 14,
+        "soul_torch" | "soul_wall_torch" | "soul_lantern" => 10,
+        "redstone_torch" | "redstone_wall_torch" => 7,
+        _ => 0,
     }
 }
 

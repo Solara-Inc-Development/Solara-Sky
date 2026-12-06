@@ -4,7 +4,15 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
-## [Phase 13 — Runtime Data-Pack Loader, EULA Gate & Recipe Book Protocol] — 2026-12-02
+## [Phase 14 — Generated Block Property Schemas, Full Block-State Placement & Neighbor Connections] — 2026-12-06
+### Added
+- Extended `tools/mc-codegen` and `crates/sky-world/src/generated_blocks.rs` with `117` deduplicated alphabetical mixed-radix `PROPERTY_SCHEMAS` verified across all `1,286` blocks (`35,723` states), plus zero-allocation `state_property`, `with_state_property`, `block_by_name`, and `parse_block_state_spec` (`block[prop=val,...]` support for `/setblock`).
+- Added `crates/sky-world/src/placement.rs` implementing Vanilla `26.3` block-state placement & dynamic neighbor updates: Stairs (`facing`, `half`, `straight`/`inner_left`/`inner_right`/`outer_left`/`outer_right` corner resolution), Slabs (`bottom`/`top`/`double` merge + `2x` double-slab drops), Fences/Walls/Glass Panes & Iron Bars horizontal/vertical neighbor connections, 2-block Doors (`hinge` + paired upper/lower toggle & break), 2-block Beds (`foot`/`head` + paired break), Trapdoors & Fence Gates, standing & `wall_torch`es, hanging/standing Lanterns, Log/Pillar `axis` (`x`/`y`/`z`), and `waterlogged=true` placement in water.
+- Wired paired Double Chests (`type=left`/`right` -> `54`-slot `MenuKind::DoubleChest` container window) in `sky-server/src/world_state.rs`, upgraded `sky-world/src/lighting.rs` (`wall_torch` `14`, `lantern` `15`, `soul_torch`/`soul_lantern` `10` emission + non-cube `0` light opacity) and synchronized chunk `biome_id`s (`41` Plains, `22` Forest, `15` Desert, `49` Snowy Taiga, `52` Stony Peaks), expanding automated tests to **`47/47`** passing (`0` warnings).
+
+---
+
+## [Phase 13 — Runtime Data-Pack Loader, EULA Gate & Recipe Book Protocol] — 2026-12-02 (`05f5c65`)
 ### Added
 - Added `crates/sky-inventory/src/datapack.rs` (`RuntimeDataPack`, `RuntimeRecipe`, `BlockLootTable`, plus minimal bounds-checked `.jar`/`.zip` reader via `flate2`) loading Vanilla `data/minecraft/{tags/item,recipe,loot_table/blocks}` at runtime from the server admin's local official data (zero Mojang assets in Git), with built-in fallback for standalone tests.
 - Added `eula.txt` `eula=true` enforcement (`ensure_eula_accepted` in `sky-server/src/config.rs`) and `--vanilla-data` / `SOLARA_VANILLA_DATA` / `vanilla_data_path` startup loading in `sky-server/src/main.rs` (verified loading `1,669` recipes, `1,187` block loot tables, and `236` item tags at runtime).

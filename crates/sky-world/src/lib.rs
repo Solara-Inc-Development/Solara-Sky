@@ -6,6 +6,7 @@ pub mod biomes;
 pub mod generated_blocks;
 pub mod lighting;
 pub mod mining;
+pub mod placement;
 pub mod structures;
 pub mod terrain;
 
@@ -230,8 +231,12 @@ impl ChunkSection {
             non_air_blocks: 0,
             fluid_blocks: 0,
             blocks: PalettedBlocks::filled(generated_blocks::default_state::AIR),
-            biome_id: 0,
+            biome_id: 41, // 41 = minecraft:plains
         }
+    }
+
+    pub fn set_biome_id(&mut self, biome_id: u32) {
+        self.biome_id = biome_id;
     }
 
     #[inline]

@@ -56,6 +56,7 @@ pub struct OpenContainerState {
     pub state_id: i32,
     pub menu: MenuKind,
     pub block_pos: Option<(i32, i32, i32)>,
+    pub partner_pos: Option<(i32, i32, i32)>,
     pub craft_grid: [ItemStack; 9],
     pub carried: ItemStack,
     pub drag_slots: Vec<usize>,
@@ -69,6 +70,7 @@ impl Default for OpenContainerState {
             state_id: 1,
             menu: MenuKind::Player,
             block_pos: None,
+            partner_pos: None,
             craft_grid: [ItemStack::EMPTY; 9],
             carried: ItemStack::EMPTY,
             drag_slots: Vec::new(),
@@ -711,6 +713,21 @@ impl LiveWorld {
         menu: MenuKind,
         block_pos: (i32, i32, i32),
     ) -> Option<OpenedContainerSnapshot> {
+        let paired_chests = if menu == MenuKind::Chest {
+            let st = self.get_block(block_pos.0, block_pos.1, block_pos.2);
+            sky_world::placement::paired_chest_positions(block_pos, st, &|x, y, z| {
+                self.get_block(x, y, z)
+            })
+        } else {
+            None
+        };
+        let (effective_menu, primary_pos, partner_pos) =
+            if let Some((right_pos, left_pos)) = paired_chests {
+                (MenuKind::DoubleChest, right_pos, Some(left_pos))
+            } else {
+                (menu, block_pos, None)
+            };
+
         let mut pguard = self.players.write().expect("players lock");
         let p = pguard.get_mut(&entity_id)?;
         let cid = p.next_window_id.clamp(1, 100);
@@ -718,20 +735,46 @@ impl LiveWorld {
         p.container = OpenContainerState {
             container_id: cid,
             state_id: p.container.state_id.wrapping_add(1).max(1),
-            menu,
-            block_pos: Some(block_pos),
+            menu: effective_menu,
+            block_pos: Some(primary_pos),
+            partner_pos,
             craft_grid: [ItemStack::EMPTY; 9],
             carried: ItemStack::EMPTY,
             drag_slots: Vec::new(),
             drag_button: 0,
         };
         let state_id = p.container.state_id;
-        match menu {
+        match effective_menu {
+            MenuKind::DoubleChest => {
+                let left_pos = partner_pos?;
+                let mut cguard = self.chests.write().expect("chests lock");
+                let right_slots = cguard.entry(primary_pos).or_default().slots;
+                let left_slots = cguard.entry(left_pos).or_default().slots;
+                let mut combined = [ItemStack::EMPTY; 54];
+                combined[..27].copy_from_slice(&right_slots);
+                combined[27..54].copy_from_slice(&left_slots);
+                let view = WindowSlotView {
+                    menu: effective_menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut combined,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu: effective_menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                })
+            }
             MenuKind::Chest => {
                 let mut cguard = self.chests.write().expect("chests lock");
-                let chest = cguard.entry(block_pos).or_default();
+                let chest = cguard.entry(primary_pos).or_default();
                 let view = WindowSlotView {
-                    menu,
+                    menu: effective_menu,
                     player_inv: &mut p.inventory,
                     container_slots: &mut chest.slots,
                     craft_grid: &mut p.container.craft_grid,
@@ -742,7 +785,7 @@ impl LiveWorld {
                 Some(OpenedContainerSnapshot {
                     container_id: cid,
                     state_id,
-                    menu,
+                    menu: effective_menu,
                     slots: view.snapshot_all_slots(),
                     furnace_data: None,
                 })
@@ -815,8 +858,40 @@ impl LiveWorld {
         let new_state_id = p.container.state_id;
         let menu = p.container.menu;
         let bpos = p.container.block_pos;
+        let ppos = p.container.partner_pos;
 
         let drops = match menu {
+            MenuKind::DoubleChest => {
+                let right_pos = bpos?;
+                let left_pos = ppos?;
+                let mut cguard = self.chests.write().expect("chests lock");
+                let mut combined = [ItemStack::EMPTY; 54];
+                combined[..27].copy_from_slice(&cguard.entry(right_pos).or_default().slots);
+                combined[27..54].copy_from_slice(&cguard.entry(left_pos).or_default().slots);
+                let drops = {
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut combined,
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                };
+                cguard
+                    .entry(right_pos)
+                    .or_default()
+                    .slots
+                    .copy_from_slice(&combined[..27]);
+                cguard
+                    .entry(left_pos)
+                    .or_default()
+                    .slots
+                    .copy_from_slice(&combined[27..54]);
+                drops
+            }
             MenuKind::Chest => {
                 let pos = bpos?;
                 let mut cguard = self.chests.write().expect("chests lock");
@@ -869,6 +944,24 @@ impl LiveWorld {
         };
 
         let snapshot = match menu {
+            MenuKind::DoubleChest => {
+                let right_pos = bpos?;
+                let left_pos = ppos?;
+                let mut cguard = self.chests.write().expect("chests lock");
+                let mut combined = [ItemStack::EMPTY; 54];
+                combined[..27].copy_from_slice(&cguard.entry(right_pos).or_default().slots);
+                combined[27..54].copy_from_slice(&cguard.entry(left_pos).or_default().slots);
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut combined,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
             MenuKind::Chest => {
                 let pos = bpos?;
                 let mut cguard = self.chests.write().expect("chests lock");
@@ -945,6 +1038,7 @@ impl LiveWorld {
         p.container.container_id = 0;
         p.container.menu = MenuKind::Player;
         p.container.block_pos = None;
+        p.container.partner_pos = None;
         p.container.drag_slots.clear();
         (overflow, Some(p.inventory.clone()))
     }
@@ -1180,11 +1274,7 @@ impl LiveWorld {
                     arrow.position[1].floor() as i32,
                     arrow.position[2].floor() as i32,
                 );
-                let passable = st == generated_blocks::default_state::AIR
-                    || st == generated_blocks::default_state::WATER
-                    || ((7243..=7306).contains(&st) && (((st - 7243) / 2) & 1) == 0)
-                    || generated_blocks::block_by_state_id(st)
-                        .is_some_and(|b| matches!(b.name, "minecraft:ladder" | "minecraft:torch"));
+                let passable = sky_world::placement::is_passable_state(st);
                 if !passable {
                     aguard.remove(&aid);
                     out.despawned_items.push(aid);
