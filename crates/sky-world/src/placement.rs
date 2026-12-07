@@ -135,10 +135,11 @@ pub fn bare_block_name(state_id: u32) -> &'static str {
         .unwrap_or("air")
 }
 
-/// Returns `true` if `state_id` is pure water or carries `waterlogged=true`.
+/// Returns `true` if `state_id` is pure water (`level=0`) or carries `waterlogged=true`.
 #[inline]
 pub fn is_water_at(state_id: u32) -> bool {
-    bare_block_name(state_id) == "water"
+    (bare_block_name(state_id) == "water" && state_property(state_id, "level") == Some("0"))
+        || state_property(state_id, "waterlogged") == Some("true")
 }
 
 /// Returns `true` if `state_id` can be overwritten by placing a block into its cell.

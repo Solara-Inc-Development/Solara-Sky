@@ -9,6 +9,10 @@ use sky_projectile::WorldArrow;
 use sky_protocol::config_play::GameMode;
 use sky_protocol::packets::ProfileProperty;
 use sky_world::anvil::{AnvilRegion, region_coords, region_file_path};
+use sky_world::fluids::{
+    FIRE_TICK_DELAY, FluidTickQueue, fluid_at, is_fire, is_lava, is_water_or_waterlogged,
+    step_fluid_or_fire_at,
+};
 use sky_world::mining::crack_stage_from_progress;
 use sky_world::terrain::{TerrainGenerator, worker_threads};
 use sky_world::{ChunkPos, WorldChunk, generated_blocks};
@@ -120,6 +124,13 @@ pub struct OpenedContainerSnapshot {
 }
 
 #[derive(Debug, Default)]
+pub struct FluidWorldTickOutcome {
+    pub block_changes: Vec<((i32, i32, i32), u32)>,
+    pub relight_chunks: Vec<ChunkPos>,
+    pub washed_drops: Vec<((i32, i32, i32), u32)>,
+}
+
+#[derive(Debug, Default)]
 pub struct WorldTickOutcome {
     pub moved_mobs: Vec<WorldMob>,
     pub moved_arrows: Vec<WorldArrow>,
@@ -127,6 +138,8 @@ pub struct WorldTickOutcome {
     pub xp_updates: Vec<(i32, PlayerVitals)>,
     pub expired_effects: Vec<(i32, u32)>,
     pub healed_players: Vec<(i32, PlayerVitals)>,
+    pub fluid_hurt_players: Vec<(i32, PlayerVitals)>,
+    pub metadata_updates: Vec<(i32, bool, bool, bool, i32)>,
     pub zombie_hits: Vec<(ConnectedPlayer, f32)>,
     pub slot_updates: Vec<(i32, usize, ItemStack)>,
     pub crack_updates: Vec<(i32, (i32, i32, i32), u8)>,
@@ -149,6 +162,7 @@ pub struct LiveWorld {
     item_drops: RwLock<HashMap<i32, WorldItemDrop>>,
     chests: RwLock<HashMap<(i32, i32, i32), ChestBlockEntity>>,
     furnaces: RwLock<HashMap<(i32, i32, i32), FurnaceBlockEntity>>,
+    fluid_queue: std::sync::Mutex<FluidTickQueue>,
     raining: AtomicBool,
     game_time: AtomicI64,
     day_time: AtomicI64,
@@ -247,6 +261,7 @@ impl LiveWorld {
             item_drops: RwLock::new(HashMap::new()),
             chests: RwLock::new(HashMap::new()),
             furnaces: RwLock::new(HashMap::new()),
+            fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
             raining: AtomicBool::new(false),
             game_time: AtomicI64::new(0),
             day_time: AtomicI64::new(1000),
@@ -321,6 +336,110 @@ impl LiveWorld {
 
     pub fn set_raining(&self, rain: bool) {
         self.raining.store(rain, Ordering::Relaxed);
+    }
+
+    pub fn schedule_fluid_pos(&self, pos: (i32, i32, i32), delay: u64) {
+        let gt = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        self.fluid_queue
+            .lock()
+            .expect("fluid queue lock")
+            .schedule(gt + delay, pos);
+    }
+
+    pub fn schedule_fluid_and_neighbors(&self, pos: (i32, i32, i32)) {
+        let gt = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        let offsets = [
+            (0, 0, 0),
+            (-1, 0, 0),
+            (1, 0, 0),
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+        ];
+        let mut items = Vec::with_capacity(offsets.len());
+        for (dx, dy, dz) in offsets {
+            let p = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+            let st = self.get_block(p.0, p.1, p.2);
+            let delay = if let Some((kind, _)) = fluid_at(st) {
+                kind.tick_delay(false)
+            } else if is_fire(st) {
+                FIRE_TICK_DELAY
+            } else if sky_world::fluids::is_waterlogged(st) {
+                sky_world::fluids::WATER_TICK_DELAY
+            } else {
+                continue;
+            };
+            items.push((gt + delay, p));
+        }
+        if !items.is_empty() {
+            let mut q = self.fluid_queue.lock().expect("fluid queue lock");
+            for (t, p) in items {
+                q.schedule(t, p);
+            }
+        }
+    }
+
+    /// Processes up to `256` scheduled fluid & fire ticks due at the current world `game_time`.
+    pub fn step_fluids(&self, tick_number: u64) -> FluidWorldTickOutcome {
+        let mut out = FluidWorldTickOutcome::default();
+        let gt = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        let due = {
+            let mut q = self.fluid_queue.lock().expect("fluid queue lock");
+            q.pop_due(gt, 256)
+        };
+        if due.is_empty() {
+            return out;
+        }
+        let raining = self.is_raining();
+        let mut relight = HashSet::new();
+        for (idx, pos) in due.into_iter().enumerate() {
+            let seed = tick_number
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(idx as u64)
+                ^ ((pos.0 as i64 as u64) << 16)
+                ^ (pos.2 as i64 as u64);
+            let rain_here = raining && !self.has_opaque_above(pos.0, pos.1, pos.2);
+            let step = step_fluid_or_fire_at(pos, false, rain_here, seed, &|x, y, z| {
+                self.get_block(x, y, z)
+            });
+            for (dpos, dst) in step.dropped_blocks {
+                out.washed_drops.push((dpos, dst));
+            }
+            let mut changed_positions = Vec::with_capacity(step.edits.len());
+            for (epos, est) in step.edits {
+                let prev = self.get_block(epos.0, epos.1, epos.2);
+                if prev != est && self.set_block(epos.0, epos.1, epos.2, est) {
+                    out.block_changes.push((epos, est));
+                    changed_positions.push(epos);
+                    if sky_world::lighting::block_emission(prev) > 0
+                        || sky_world::lighting::block_emission(est) > 0
+                    {
+                        relight.insert(ChunkPos {
+                            x: epos.0.div_euclid(16),
+                            z: epos.2.div_euclid(16),
+                        });
+                    }
+                }
+            }
+            for cpos in changed_positions {
+                self.schedule_fluid_and_neighbors(cpos);
+            }
+            for (spos, delay) in step.schedule_ticks {
+                self.schedule_fluid_pos(spos, delay);
+            }
+        }
+        out.relight_chunks = relight.into_iter().collect();
+        out
+    }
+
+    fn has_opaque_above(&self, x: i32, y: i32, z: i32) -> bool {
+        for cy in (y + 1)..(y + 16).min(319) {
+            if !generated_blocks::is_air_state(self.get_block(x, cy, z)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Deposits or withdraws items from a `minecraft:chest` at `pos`, returning `(summary, inventory_changed)`.
@@ -673,13 +792,14 @@ impl LiveWorld {
             }
         }
 
-        let on_ladder = generated_blocks::block_by_state_id(self.get_block(
-            pos[0].floor() as i32,
-            pos[1].floor() as i32,
-            pos[2].floor() as i32,
-        ))
-        .is_some_and(|b| b.name == "minecraft:ladder");
-        if on_ladder {
+        let feet_x = pos[0].floor() as i32;
+        let feet_y = pos[1].floor() as i32;
+        let feet_z = pos[2].floor() as i32;
+        let feet_st = self.get_block(feet_x, feet_y, feet_z);
+        let on_ladder = generated_blocks::block_by_state_id(feet_st)
+            .is_some_and(|b| b.name == "minecraft:ladder");
+        let in_fluid = is_water_or_waterlogged(feet_st) || is_lava(feet_st);
+        if on_ladder || in_fluid {
             p.vitals.fall_distance = 0.0;
             p.vitals.last_y = pos[1];
             return hunger_changed.then_some((p.vitals, 0.0));
@@ -1110,13 +1230,51 @@ impl LiveWorld {
     pub fn step_mobs_and_vitals(&self, tick_number: u64) -> WorldTickOutcome {
         let mut out = WorldTickOutcome::default();
 
-        let survival_targets: Vec<(i32, [f64; 3])> = {
-            let pguard = self.players.read().expect("players lock");
-            pguard
-                .values()
-                .filter(|p| p.game_mode == GameMode::Survival && !p.vitals.is_dead())
-                .map(|p| (p.entity_id, p.position))
-                .collect()
+        let (survival_targets, player_fluid_env) = {
+            let snapshots: Vec<(i32, [f64; 3], bool, GameMode, bool)> = {
+                let pguard = self.players.read().expect("players lock");
+                pguard
+                    .values()
+                    .map(|p| {
+                        (
+                            p.entity_id,
+                            p.position,
+                            p.sneaking,
+                            p.game_mode,
+                            p.vitals.is_dead(),
+                        )
+                    })
+                    .collect()
+            };
+            let targets: Vec<(i32, [f64; 3])> = snapshots
+                .iter()
+                .filter(|(_, _, _, gm, dead)| *gm == GameMode::Survival && !*dead)
+                .map(|&(eid, pos, _, _, _)| (eid, pos))
+                .collect();
+            let raining = self.is_raining();
+            let mut env_map: HashMap<i32, (bool, bool, bool, bool)> =
+                HashMap::with_capacity(snapshots.len());
+            for &(eid, pos, sneaking, _, _) in &snapshots {
+                let bx = pos[0].floor() as i32;
+                let bz = pos[2].floor() as i32;
+                let feet_y = pos[1].floor() as i32;
+                let waist_y = (pos[1] + 0.65).floor() as i32;
+                let eye_h = if sneaking { 1.27 } else { 1.62 };
+                let head_y = (pos[1] + eye_h).floor() as i32;
+
+                let feet_st = self.get_block(bx, feet_y, bz);
+                let waist_st = self.get_block(bx, waist_y, bz);
+                let head_st = self.get_block(bx, head_y, bz);
+
+                let head_in_water = is_water_or_waterlogged(head_st);
+                let feet_in_water = is_water_or_waterlogged(feet_st)
+                    || is_water_or_waterlogged(waist_st)
+                    || (raining && !self.has_opaque_above(bx, head_y, bz));
+                let in_lava = is_lava(feet_st) || is_lava(waist_st) || is_lava(head_st);
+                let in_fire = is_fire(feet_st) || is_fire(waist_st);
+                env_map.insert(eid, (head_in_water, feet_in_water, in_lava, in_fire));
+            }
+            (targets, env_map)
         };
 
         // Tick active furnaces (smelting raw iron, sand, cobblestone, meats) & sync open viewers
@@ -1246,6 +1404,29 @@ impl LiveWorld {
                 }
                 if p.vitals.tick_natural(tick_number) {
                     changed = true;
+                }
+                let &(head_w, feet_w, in_lava, in_fire) = player_fluid_env
+                    .get(&p.entity_id)
+                    .unwrap_or(&(false, false, false, false));
+                let vulnerable = matches!(p.game_mode, GameMode::Survival | GameMode::Adventure);
+                let armor_pts = p.inventory.total_armor_points();
+                let f_res = p
+                    .vitals
+                    .tick_fluids(head_w, feet_w, in_lava, in_fire, armor_pts, vulnerable);
+                if f_res.health_changed {
+                    changed = true;
+                }
+                if f_res.hurt_by_fluid {
+                    out.fluid_hurt_players.push((p.entity_id, p.vitals));
+                }
+                if f_res.air_changed || f_res.fire_changed {
+                    out.metadata_updates.push((
+                        p.entity_id,
+                        p.vitals.fire_ticks > 0,
+                        p.sneaking,
+                        p.sprinting,
+                        p.vitals.air_supply,
+                    ));
                 }
                 if changed {
                     out.healed_players.push((p.entity_id, p.vitals));

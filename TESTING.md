@@ -22,20 +22,20 @@ cargo build --release --bin solara-sky
 
 ---
 
-## 2. Current Automated Test Results (`Phase 14` Baseline)
+## 2. Current Automated Test Results (`Phase 15` Baseline)
 
-**Total Passing Tests:** **`47 / 47`** (`0` failures, `0` warnings on `rustc 1.100.0` across Linux `x86_64` and Windows `x86_64`)
+**Total Passing Tests:** **`54 / 54`** (`0` failures, `0` warnings on `rustc 1.100.0` across Linux `x86_64` and Windows `x86_64`)
 
 | Crate / Target | Tests | Validated Subsystems |
 | :--- | :---: | :--- |
 | `mc-codegen` | `2` | Generated MC `26.3` packet IDs, registries, and network tags |
 | `sky-data` | `1` | Generated MC `26.3` (`777`) item, entity, sound, particle & mob effect lookups |
 | `sky-protocol` | `17` | `VarInt`/`VarLong`, network NBT, zlib frame bounds, `AES-128-CFB8` stream crypto, offline UUIDv3, `LoginFinished` `26.3` `session_id`, BungeeCord & Velocity `HMAC-SHA256` forwarding, `PlayLogin` `26.3`, survival/inventory/`WorldClock`/suggestion codecs, `BLOCK_DESTRUCTION`, `PLAYER_INPUT`, `SET_ENTITY_DATA`, and `OPEN_SCREEN`/`CONTAINER_*` codecs |
-| `sky-world` | `11` | `PalettedBlocks` bit-storage promotion, `5`-biome terrain & structure generation, `24`-section Sky/Block BFS lighting (`torch`/`wall_torch` `14`, `glowstone`/`lantern` `15`), Anvil `.mca` round-trip persistence, `mining` hardness/harvest/crack-stage math, and `placement` stairs/double-slabs/fences/walls/2-block doors/beds/wall-torches/lanterns/logs/double-chests |
+| `sky-world` | `16` | `PalettedBlocks` bit-storage promotion, `5`-biome terrain & structure generation, `24`-section Sky/Block BFS lighting (`torch`/`wall_torch` `14`, `glowstone`/`lantern`/`lava`/`fire` `15`), Anvil `.mca` round-trip persistence, `mining` hardness/harvest/crack-stage math, `placement` stairs/double-slabs/fences/walls/2-block doors/beds/wall-torches/lanterns/logs/double-chests, and `fluids` cellular flow/slope lookahead/infinite water/obsidian-cobble reactions/buckets |
 | `sky-inventory` | `4` | Stack merging, tool max-stack sizing, durability depletion/breakage, multi-step Survival recipe crafting, `WindowSlotView` container click / `3x3` crafting / drag-split, and `RuntimeDataPack` recipe/tag/block-loot JSON loading |
 | `sky-block-entity` | `1` | `27`-slot `ChestBlockEntity` deposit/withdraw/drain & `FurnaceBlockEntity` `200`-tick ore/gold/food smelting |
 | `sky-effects` | `1` | Status effect duration ticking, `Regeneration` healing cadence, `Strength` bonus & `Resistance` mitigation |
-| `sky-entity` | `2` | Fall damage, `10`-tick hurt immunity, food consumption, hostile Zombie pursuit AI & ore loot drops |
+| `sky-entity` | `4` | Fall damage, `10`-tick hurt immunity, food consumption, drowning air supply, lava/fire burning & water extinguishment, hostile Zombie pursuit AI & ore loot drops |
 | `sky-projectile` | `1` | `WorldArrow` ballistic flight & swept-AABB target intersection |
 | `sky-command` | `1` | Brigadier root command, sub-argument & operator player-name `Tab` completion |
 | `sky-api` | `1` | Native `SkyPlugin` event dispatch & cancellation |
@@ -59,9 +59,9 @@ cargo build --release --bin solara-sky
 
 ---
 
-## 4. Known Scope Limitations (Tracked for Phases `15–45`)
+## 4. Known Scope Limitations (Tracked for Phases `16–45`)
 
-- Dynamic flowing fluids (`water`/`lava` `0..7`) + buckets, sound event dispatch, singleplayer loopback, enchanting/farming, Redstone, and Nether/End dimensions are planned in `PHASES.md` (`Phases 15–45`) and are intentionally not marked complete yet.
+- Full server `SOUND`/`SOUND_ENTITY` event dispatch, singleplayer loopback, enchanting/farming, Redstone, and Nether/End dimensions are planned in `PHASES.md` (`Phases 16–45`) and are intentionally not marked complete yet.
 
 ---
 

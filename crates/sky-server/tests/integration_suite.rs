@@ -186,4 +186,27 @@ fn cross_crate_survival_crafting_ores_lua_and_worldgen_integration() {
     let lantern_st =
         sky_world::generated_blocks::parse_block_state_spec("lantern[hanging=true]").unwrap();
     assert_eq!(sky_world::lighting::block_emission(lantern_st), 15);
+
+    // Phase 15: Fluids, Lava+Water Reactions, Buckets, Air Supply & Fire/Lava Damage
+    let mut fluid_blocks = std::collections::HashMap::new();
+    let lava_src = sky_world::fluids::fluid_state_id(sky_world::fluids::FluidKind::Lava, 0);
+    let water_src = sky_world::fluids::fluid_state_id(sky_world::fluids::FluidKind::Water, 0);
+    fluid_blocks.insert((0, 64, 0), lava_src);
+    fluid_blocks.insert((1, 64, 0), water_src);
+    let obs_res =
+        sky_world::fluids::step_fluid_or_fire_at((0, 64, 0), false, false, 0, &|x, y, z| {
+            *fluid_blocks
+                .get(&(x, y, z))
+                .unwrap_or(&sky_world::generated_blocks::default_state::AIR)
+        });
+    assert_eq!(
+        obs_res.edits,
+        vec![(
+            (0, 64, 0),
+            sky_world::generated_blocks::default_state_by_name("obsidian").unwrap()
+        )]
+    );
+    let meta_pkt =
+        sky_protocol::entities::encode_entity_metadata_full(101, true, false, false, 180);
+    assert_eq!(*meta_pkt.last().unwrap(), 0xFF);
 }

@@ -1,6 +1,6 @@
 # PHASES.md — Solara-Sky Development Phases (`Phase 0` – `Phase 45`)
 
-> **Overall Progress:** `15 / 46` Phases (`Phases 0–14` Complete; `Phases 15–45` Planned)  
+> **Overall Progress:** `16 / 46` Phases (`Phases 0–15` Complete; `Phases 16–45` Planned)  
 > **Structure:** `7` Stages (`Stage 0` – `Stage 6`) — **Playable-First**: Stage 1 delivers a fully playable survival game before later stages add more content.  
 > **Target:** Complete, optimized Vanilla Minecraft: Java Edition `26.3` (`777`) server
 
@@ -29,9 +29,9 @@
 | **Phase 11** | Block Hardness, Harvest Tool Tiers, Crack Stages, Item Durability & Sneak/Sprint Sync | **Completed** (`b3ff428`) |
 | **Phase 12** | Full Vanilla Container/Window Protocol (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace) | **Completed** (`ee2e4bb`) |
 | **Phase 13** | Runtime Data-Pack Loader — All `1,200+` Vanilla Recipes & Block Loot Tables (read from the admin's local official data; zero Mojang files in Git) | **Completed** (`05f5c65`) |
-| **Phase 14** | Full Block-State Placement (Stairs, Slabs, Fences, Walls, Doors, Trapdoors, Torches, Lanterns, Log Axis) | **Completed** |
-| **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | Planned (next, on approval) |
-| **Phase 16** | Server Sound Event Dispatch & Mojang Skin/Cape Profile Forwarding | Planned |
+| **Phase 14** | Full Block-State Placement (Stairs, Slabs, Fences, Walls, Doors, Trapdoors, Torches, Lanterns, Log Axis) | **Completed** (`e94c8e7`) |
+| **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | **Completed** |
+| **Phase 16** | Server Sound Event Dispatch & Mojang Skin/Cape Profile Forwarding | Planned (next, on approval) |
 | **Phase 17** | Singleplayer Loopback Mode (local launch by a client), World Seeds & Core Admin Commands (`/seed`, `/gamemode`, `/tp`, `/give`) | Planned |
 | **Phase 18** | Enchanting Table, Anvil, Grindstone, Core Enchantments, Crops, Bone Meal, Animal Breeding & Shears | Planned |
 

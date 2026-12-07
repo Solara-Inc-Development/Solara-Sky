@@ -69,10 +69,13 @@ fn light_opacity(state_id: u32) -> u8 {
     {
         return 0;
     }
-    if state_id == generated_blocks::default_state::WATER {
+    let bare = crate::placement::bare_block_name(state_id);
+    if bare == "water" {
         return 2;
     }
-    let bare = crate::placement::bare_block_name(state_id);
+    if bare == "lava" {
+        return 15;
+    }
     if bare.ends_with("_leaves") {
         1
     } else if bare == "glass"
@@ -99,6 +102,8 @@ fn light_opacity(state_id: u32) -> u8 {
                 | "lantern"
                 | "soul_lantern"
                 | "ladder"
+                | "fire"
+                | "soul_fire"
                 | "short_grass"
                 | "tall_grass"
                 | "fern"
@@ -115,9 +120,10 @@ fn light_opacity(state_id: u32) -> u8 {
 #[inline]
 pub fn block_emission(state_id: u32) -> u8 {
     match crate::placement::bare_block_name(state_id) {
-        "glowstone" | "lantern" | "sea_lantern" | "jack_o_lantern" | "shroomlight" => 15,
+        "glowstone" | "lantern" | "sea_lantern" | "jack_o_lantern" | "shroomlight" | "lava"
+        | "fire" => 15,
         "torch" | "wall_torch" | "end_rod" => 14,
-        "soul_torch" | "soul_wall_torch" | "soul_lantern" => 10,
+        "soul_torch" | "soul_wall_torch" | "soul_lantern" | "soul_fire" => 10,
         "redstone_torch" | "redstone_wall_torch" => 7,
         _ => 0,
     }

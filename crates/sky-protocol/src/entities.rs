@@ -149,14 +149,24 @@ pub fn encode_remove_entities(entity_ids: &[i32]) -> Vec<u8> {
 }
 
 /// Bytecode-verified MC `26.3` `ClientboundSetEntityDataPacket` (`s2c::SET_ENTITY_DATA = 0x65`)
-/// syncing `Entity.DATA_SHARED_FLAGS_ID` (`index 0`, `BYTE` serializer `0`: `0x02` sneak, `0x08` sprint)
+/// syncing `Entity.DATA_SHARED_FLAGS_ID` (`index 0`, `BYTE` serializer `0`: `0x01` on_fire, `0x02` sneak, `0x08` sprint),
+/// `Entity.DATA_AIR_SUPPLY_ID` (`index 1`, `INT` serializer `1`: `0..=300`),
 /// and `Entity.DATA_POSE` (`index 6`, `POSE` serializer `20`: `0 = STANDING`, `5 = CROUCHING`).
-pub fn encode_entity_pose_and_flags(entity_id: i32, sneaking: bool, sprinting: bool) -> Vec<u8> {
-    let mut w = PacketWriter::with_capacity(16);
+pub fn encode_entity_metadata_full(
+    entity_id: i32,
+    on_fire: bool,
+    sneaking: bool,
+    sprinting: bool,
+    air_supply: i32,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(24);
     w.write_varint(entity_id);
 
     // Entry 0: DATA_SHARED_FLAGS_ID (index = 0, EntityDataSerializers.BYTE = 0)
     let mut shared_flags = 0u8;
+    if on_fire {
+        shared_flags |= 0x01; // FLAG_ON_FIRE (1 << 0)
+    }
     if sneaking {
         shared_flags |= 0x02; // FLAG_SHIFT_KEY_DOWN (1 << 1)
     }
@@ -167,6 +177,11 @@ pub fn encode_entity_pose_and_flags(entity_id: i32, sneaking: bool, sprinting: b
     w.write_varint(0);
     w.write_u8(shared_flags);
 
+    // Entry 1: DATA_AIR_SUPPLY_ID (index = 1, EntityDataSerializers.INT = 1)
+    w.write_u8(1);
+    w.write_varint(1);
+    w.write_varint(air_supply);
+
     // Entry 6: DATA_POSE (index = 6, EntityDataSerializers.POSE = 20)
     w.write_u8(6);
     w.write_varint(20);
@@ -175,6 +190,10 @@ pub fn encode_entity_pose_and_flags(entity_id: i32, sneaking: bool, sprinting: b
     // EOF_MARKER
     w.write_u8(0xFF);
     w.into_inner()
+}
+
+pub fn encode_entity_pose_and_flags(entity_id: i32, sneaking: bool, sprinting: bool) -> Vec<u8> {
+    encode_entity_metadata_full(entity_id, false, sneaking, sprinting, 300)
 }
 
 #[cfg(test)]
@@ -198,6 +217,9 @@ mod tests {
         assert_eq!(mr.read_u8().unwrap(), 0); // DATA_SHARED_FLAGS_ID
         assert_eq!(mr.read_varint().unwrap(), 0); // BYTE serializer
         assert_eq!(mr.read_u8().unwrap(), 0x02); // FLAG_SHIFT_KEY_DOWN
+        assert_eq!(mr.read_u8().unwrap(), 1); // DATA_AIR_SUPPLY_ID
+        assert_eq!(mr.read_varint().unwrap(), 1); // INT serializer
+        assert_eq!(mr.read_varint().unwrap(), 300);
         assert_eq!(mr.read_u8().unwrap(), 6); // DATA_POSE
         assert_eq!(mr.read_varint().unwrap(), 20); // POSE serializer
         assert_eq!(mr.read_varint().unwrap(), 5); // Pose.CROUCHING

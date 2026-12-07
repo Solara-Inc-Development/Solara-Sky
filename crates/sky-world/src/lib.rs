@@ -3,6 +3,7 @@
 
 pub mod anvil;
 pub mod biomes;
+pub mod fluids;
 pub mod generated_blocks;
 pub mod lighting;
 pub mod mining;

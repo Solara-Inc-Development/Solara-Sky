@@ -33,11 +33,11 @@ flowchart TD
 | :--- | :--- |
 | `crates/sky-data` | Generated clean-room MC `26.3` numeric tables (`1,658` items, `161` entity types, `1,991` sounds, `128` particles, `40` mob effects). |
 | `crates/sky-protocol` | `VarInt`/`VarLong`, network NBT, zlib framing, RSA-1024 + `AES-128-CFB8` stream encryption, Velocity HMAC-SHA256 & BungeeCord forwarding, and Play/Survival packet codecs. |
-| `crates/sky-world` | `24`-section (`Y = -64..319`) bit-packed `PalettedBlocks` storage, `117`-schema generated block property codecs, directional block-state placement & neighbor connection solver (`placement.rs`), block hardness/harvest tiers (`mining.rs`), `rayon` parallel 5-biome + cave + structure terrain generator, 4-bit nibble Sky/Block BFS lighting, and Anvil `.mca` region storage. |
+| `crates/sky-world` | `24`-section (`Y = -64..319`) bit-packed `PalettedBlocks` storage, `117`-schema generated block property codecs, directional block-state placement & neighbor connection solver (`placement.rs`), scheduled cellular fluid/fire simulation (`fluids.rs`), block hardness/harvest tiers (`mining.rs`), `rayon` parallel 5-biome + cave + structure terrain generator, 4-bit nibble Sky/Block BFS lighting, and Anvil `.mca` region storage. |
 | `crates/sky-inventory` | Compact `ItemStack` + durability, `PlayerInventory` (`36` main + `4` armor + offhand), `WindowSlotView` container click engine, and `RuntimeDataPack` loader (`1,669+` recipes, `1,187+` block loot tables, `236+` item tags). |
 | `crates/sky-block-entity` | Persistent `27`-slot `ChestBlockEntity` and tick-driven `FurnaceBlockEntity` ore/food smelting. |
 | `crates/sky-effects` | Server-ticked Status Potion Effects (`Speed`, `Strength`, `Regeneration`, `Resistance`, `Night Vision`) and Golden Apple buffs. |
-| `crates/sky-entity` | `PlayerVitals` (health, hunger, saturation, XP levels, fall damage, hurt immunity), melee knockback, `WorldItemDrop`, and `8`-species `WorldMob` AI. |
+| `crates/sky-entity` | `PlayerVitals` (health, hunger, saturation, XP levels, fall damage, hurt immunity, underwater `air_supply`/drowning & fire/lava ticks), melee knockback, `WorldItemDrop`, and `8`-species `WorldMob` AI. |
 | `crates/sky-projectile` | Ballistic 3D `WorldArrow` flight physics (`gravity`, `drag`), swept-AABB mob/PvP hit detection, and XP rewards. |
 | `crates/sky-command` | Command specification registry and `ClientboundCommandSuggestionsPacket` `Tab` auto-completer. |
 | `crates/sky-api` | Native Rust plugin trait (`SkyPlugin`) and typed server events. |

@@ -5,7 +5,9 @@ use crate::net::SharedServerState;
 use rayon::prelude::*;
 use sky_api::RegionTickSummary;
 use sky_protocol::config_play::{encode_block_update, encode_system_chat};
-use sky_protocol::entities::{encode_add_entity, encode_remove_entities, encode_teleport_entity};
+use sky_protocol::entities::{
+    encode_add_entity, encode_entity_metadata_full, encode_remove_entities, encode_teleport_entity,
+};
 use sky_protocol::generated_packets;
 use sky_protocol::survival::{
     encode_block_destruction, encode_container_set_data, encode_container_set_slot,
@@ -264,6 +266,49 @@ pub fn run_parallel_region_tick(
         );
     }
 
+    // Step cellular water/lava flow & fire spread
+    let fluid_out = state.world.step_fluids(tick_number);
+    for ((wx, wy, wz), new_st) in fluid_out.block_changes {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BLOCK_UPDATE,
+            encode_block_update(wx, wy, wz, new_st),
+        );
+    }
+    for cpos in fluid_out.relight_chunks {
+        if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
+                cpkt,
+            );
+        }
+    }
+    for ((wx, wy, wz), washed_st) in fluid_out.washed_drops {
+        if let Some(binfo) = generated_blocks::block_by_state_id(washed_st)
+            && let Some((item_id, count)) = sky_entity::block_survival_drop(binfo.name)
+        {
+            let drop_eid = state
+                .next_entity_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let drop = state.world.spawn_item_drop(
+                drop_eid,
+                item_id,
+                count,
+                [wx as f64 + 0.5, wy as f64 + 0.35, wz as f64 + 0.5],
+            );
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::ADD_ENTITY,
+                encode_add_entity(
+                    drop.entity_id,
+                    drop.uuid,
+                    sky_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                    drop.position,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+    }
+
     // Step active world mobs, zombie attacks, floating item auto-pickup & natural survival vitals
     let outcome = state.world.step_mobs_and_vitals(tick_number);
     for mob in outcome.moved_mobs {
@@ -359,6 +404,24 @@ pub fn run_parallel_region_tick(
             pid,
             generated_packets::play::clientbound::SET_HEALTH,
             encode_set_health(vitals.health, vitals.food, vitals.saturation),
+        );
+    }
+    for (pid, vitals) in outcome.fluid_hurt_players {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::HURT_ANIMATION,
+            encode_hurt_animation(pid, 0.0),
+        );
+        if vitals.is_dead() {
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::SYSTEM_CHAT,
+                encode_system_chat("Player succumbed to drowning or fire", false),
+            );
+        }
+    }
+    for (pid, on_fire, sneaking, sprinting, air_supply) in outcome.metadata_updates {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_entity_metadata_full(pid, on_fire, sneaking, sprinting, air_supply),
         );
     }
     for (pid, slot, st) in outcome.slot_updates {

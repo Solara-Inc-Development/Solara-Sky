@@ -4,7 +4,16 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
-## [Phase 14 — Generated Block Property Schemas, Full Block-State Placement & Neighbor Connections] — 2026-12-06
+## [Phase 15 — Cellular Fluids (`0..7`), Buckets, Cobble/Stone/Obsidian, Drowning & Fire/Lava Damage] — 2026-12-07
+### Added
+- Added `crates/sky-world/src/fluids.rs` implementing a deduplicated `FluidTickQueue` (`5`-tick Water, `30`-tick Overworld Lava, `30`-tick Fire), cellular flow (`level = 0..7` + falling `8`) with 4-block shortest-path `slope_distance` lookahead, infinite water source formation (`2+` horizontal sources over solid/source), lava+water reactions (`obsidian` on source, `cobblestone`/`stone` on flowing/falling), fragile block wash-away drops, limited fire spread & rain extinguishment, `resolve_bucket_interaction` (including `waterlogged` fill/empty), and `raycast_fluid_or_block` for server-side `USE_ITEM` bucket handling.
+- Updated `sky-world/src/lighting.rs` (`lava` and `fire` block light `15`, `soul_fire` `10`, `lava` opacity `15`) and `sky-world/src/placement.rs` (`is_water_at` waterlogged support).
+- Extended `sky-entity/src/vitals.rs` (`PlayerVitals::tick_fluids` for `300`-tick `air_supply`, armorless drowning, `4.0`-dmg lava & `1.0`-dmg fire burning, water/rain extinguishment) and `sky-protocol/src/entities.rs` (`encode_entity_metadata_full` syncing `0x01` `FLAG_ON_FIRE` + `DATA_AIR_SUPPLY_ID` index `1` + `DATA_POSE`).
+- Wired `step_fluids`, `tick_fluids`, `bucket`/`water_bucket`/`lava_bucket`/`flint_and_steel` in `sky-server` (`world_state.rs`, `tick.rs`, `net.rs`), expanding automated tests to **`54/54`** passing (`0` warnings).
+
+---
+
+## [Phase 14 — Generated Block Property Schemas, Full Block-State Placement & Neighbor Connections] — 2026-12-06 (`e94c8e7`)
 ### Added
 - Extended `tools/mc-codegen` and `crates/sky-world/src/generated_blocks.rs` with `117` deduplicated alphabetical mixed-radix `PROPERTY_SCHEMAS` verified across all `1,286` blocks (`35,723` states), plus zero-allocation `state_property`, `with_state_property`, `block_by_name`, and `parse_block_state_spec` (`block[prop=val,...]` support for `/setblock`).
 - Added `crates/sky-world/src/placement.rs` implementing Vanilla `26.3` block-state placement & dynamic neighbor updates: Stairs (`facing`, `half`, `straight`/`inner_left`/`inner_right`/`outer_left`/`outer_right` corner resolution), Slabs (`bottom`/`top`/`double` merge + `2x` double-slab drops), Fences/Walls/Glass Panes & Iron Bars horizontal/vertical neighbor connections, 2-block Doors (`hinge` + paired upper/lower toggle & break), 2-block Beds (`foot`/`head` + paired break), Trapdoors & Fence Gates, standing & `wall_torch`es, hanging/standing Lanterns, Log/Pillar `axis` (`x`/`y`/`z`), and `waterlogged=true` placement in water.

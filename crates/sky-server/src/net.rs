@@ -32,9 +32,9 @@ use sky_protocol::config_play::{
 };
 use sky_protocol::crypto::{MinecraftCipher, mojang_server_hash};
 use sky_protocol::entities::{
-    PlayerInfoEntry, encode_add_entity, encode_add_player_entity, encode_entity_pose_and_flags,
-    encode_player_info_add, encode_player_info_remove, encode_remove_entities,
-    encode_teleport_entity,
+    PlayerInfoEntry, encode_add_entity, encode_add_player_entity, encode_entity_metadata_full,
+    encode_entity_pose_and_flags, encode_player_info_add, encode_player_info_remove,
+    encode_remove_entities, encode_teleport_entity,
 };
 use sky_protocol::error::ProtocolError;
 use sky_protocol::frame::{MAX_WIRE_FRAME_BYTES, decode_frame_body, encode_frame};
@@ -1888,20 +1888,34 @@ async fn handle_play(
                         let inp = PlayerInputFlags::decode(&mut r)?;
                         let sneak = inp.sneaking();
                         let sprint = inp.sprinting() && !sneak;
-                        let changed = state
+                        let (changed, meta_args) = state
                             .world
                             .mutate_player(entity_id, |p| {
                                 let diff = p.sneaking != sneak || p.sprinting != sprint;
                                 p.sneaking = sneak;
                                 p.sprinting = sprint;
-                                diff
+                                (
+                                    diff,
+                                    (
+                                        p.vitals.fire_ticks > 0,
+                                        sneak,
+                                        sprint,
+                                        p.vitals.air_supply,
+                                    ),
+                                )
                             })
-                            .unwrap_or(false);
+                            .unwrap_or((false, (false, sneak, sprint, 300)));
                         if changed {
                             state.world.broadcast_others(
                                 entity_id,
                                 s2c::SET_ENTITY_DATA,
-                                encode_entity_pose_and_flags(entity_id, sneak, sprint),
+                                encode_entity_metadata_full(
+                                    entity_id,
+                                    meta_args.0,
+                                    meta_args.1,
+                                    meta_args.2,
+                                    meta_args.3,
+                                ),
                             );
                         }
                     }
@@ -2196,7 +2210,47 @@ async fn handle_play(
                                 .mutate_player(entity_id, |p| p.inventory.main[held_slot])
                                 .unwrap_or(ItemStack::EMPTY);
 
-                            if held_now.item_id == item_id::BOW {
+                            if held_now.item_id == item_id::BUCKET
+                                || held_now.item_id == item_id::WATER_BUCKET
+                                || held_now.item_id == item_id::LAVA_BUCKET
+                            {
+                                let yaw_r = f64::from(y_rot).to_radians();
+                                let pitch_r = f64::from(x_rot).to_radians();
+                                let look_dir = [
+                                    -yaw_r.sin() * pitch_r.cos(),
+                                    -pitch_r.sin(),
+                                    yaw_r.cos() * pitch_r.cos(),
+                                ];
+                                let is_sneaking = state
+                                    .world
+                                    .mutate_player(entity_id, |p| p.sneaking)
+                                    .unwrap_or(false);
+                                let eye_h = if is_sneaking { 1.27 } else { 1.62 };
+                                let eye = [player_pos[0], player_pos[1] + eye_h, player_pos[2]];
+                                if let Some((hit_pos, adj_pos)) =
+                                    sky_world::fluids::raycast_fluid_or_block(
+                                        eye,
+                                        look_dir,
+                                        5.0,
+                                        &|qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                    )
+                                {
+                                    apply_bucket_interaction(
+                                        conn,
+                                        state,
+                                        entity_id,
+                                        username,
+                                        uuid,
+                                        game_mode,
+                                        held_slot,
+                                        held_now,
+                                        hit_pos,
+                                        adj_pos,
+                                        is_sneaking,
+                                    )
+                                    .await?;
+                                }
+                            } else if held_now.item_id == item_id::BOW {
                                 let can_shoot = if game_mode == GameMode::Creative {
                                     Some(None)
                                 } else {
@@ -2440,23 +2494,32 @@ async fn handle_play(
                             }
 
                             if execute_break {
+                                let post_break_state = if sky_world::fluids::is_waterlogged(old_state) {
+                                    sky_world::fluids::fluid_state_id(
+                                        sky_world::fluids::FluidKind::Water,
+                                        0,
+                                    )
+                                } else {
+                                    air
+                                };
                                 let mut bev = BlockChangeEvent {
                                     player_username: username.to_owned(),
                                     player_uuid: uuid,
                                     pos: (bx, by, bz),
                                     kind: BlockChangeKind::Break,
-                                    new_state_id: air,
+                                    new_state_id: post_break_state,
                                     cancelled: false,
                                 };
                                 state.plugins.fire_block_change(&mut bev);
                                 if !bev.cancelled
                                     && old_state != air
-                                    && state.world.set_block(bx, by, bz, air)
+                                    && state.world.set_block(bx, by, bz, post_break_state)
                                 {
                                     state.world.broadcast_all(
                                         s2c::BLOCK_UPDATE,
-                                        encode_block_update(bx, by, bz, air),
+                                        encode_block_update(bx, by, bz, post_break_state),
                                     );
+                                    state.world.schedule_fluid_and_neighbors((bx, by, bz));
                                     let mut changed_break = vec![(bx, by, bz)];
                                     if let Some((partner_pos, partner_next)) =
                                         sky_world::placement::structural_break_followup(
@@ -2817,6 +2880,115 @@ async fn handle_play(
                                 .mutate_player(entity_id, |p| p.inventory.main[held_slot])
                                 .unwrap_or(ItemStack::EMPTY);
 
+                            if matches!(
+                                held_stack.item_id,
+                                item_id::BUCKET | item_id::WATER_BUCKET | item_id::LAVA_BUCKET
+                            ) {
+                                let off = sky_world::placement::face_offset(use_pkt.direction);
+                                let adj_pos = (
+                                    use_pkt.pos.0 + off.0,
+                                    use_pkt.pos.1 + off.1,
+                                    use_pkt.pos.2 + off.2,
+                                );
+                                apply_bucket_interaction(
+                                    conn,
+                                    state,
+                                    entity_id,
+                                    username,
+                                    uuid,
+                                    game_mode,
+                                    held_slot,
+                                    held_stack,
+                                    use_pkt.pos,
+                                    adj_pos,
+                                    is_sneaking,
+                                )
+                                .await?;
+                                conn.send_packet(
+                                    s2c::BLOCK_CHANGED_ACK,
+                                    &encode_block_changed_ack(use_pkt.sequence),
+                                )
+                                .await?;
+                                continue;
+                            } else if held_stack.item_id == item_id::FLINT_AND_STEEL {
+                                let off = sky_world::placement::face_offset(use_pkt.direction);
+                                let fire_pos = (
+                                    use_pkt.pos.0 + off.0,
+                                    use_pkt.pos.1 + off.1,
+                                    use_pkt.pos.2 + off.2,
+                                );
+                                if generated_blocks::is_air_state(
+                                    state.world.get_block(fire_pos.0, fire_pos.1, fire_pos.2),
+                                ) && let Some(fire_st) =
+                                    generated_blocks::default_state_by_name("fire")
+                                {
+                                    let mut bev = BlockChangeEvent {
+                                        player_username: username.to_owned(),
+                                        player_uuid: uuid,
+                                        pos: fire_pos,
+                                        kind: BlockChangeKind::Place,
+                                        new_state_id: fire_st,
+                                        cancelled: false,
+                                    };
+                                    state.plugins.fire_block_change(&mut bev);
+                                    if !bev.cancelled
+                                        && state.world.set_block(
+                                            fire_pos.0,
+                                            fire_pos.1,
+                                            fire_pos.2,
+                                            fire_st,
+                                        )
+                                    {
+                                        state.world.broadcast_all(
+                                            s2c::BLOCK_UPDATE,
+                                            encode_block_update(
+                                                fire_pos.0,
+                                                fire_pos.1,
+                                                fire_pos.2,
+                                                fire_st,
+                                            ),
+                                        );
+                                        state.world.schedule_fluid_pos(
+                                            fire_pos,
+                                            sky_world::fluids::FIRE_TICK_DELAY,
+                                        );
+                                        if let Some(cpkt) = state.world.reencode_chunk_packet(
+                                            ChunkPos {
+                                                x: fire_pos.0.div_euclid(16),
+                                                z: fire_pos.2.div_euclid(16),
+                                            },
+                                        ) {
+                                            state
+                                                .world
+                                                .broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+                                        }
+                                        if game_mode == GameMode::Survival
+                                            && let Some(Some((slot, st, _))) =
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    p.inventory.damage_held_item(1)
+                                                })
+                                        {
+                                            conn.send_packet(
+                                                s2c::SET_PLAYER_INVENTORY,
+                                                &encode_set_player_inventory_slot_damaged(
+                                                    slot,
+                                                    st.item_id,
+                                                    st.count,
+                                                    st.damage,
+                                                ),
+                                            )
+                                            .await?;
+                                        }
+                                    }
+                                }
+                                conn.send_packet(
+                                    s2c::BLOCK_CHANGED_ACK,
+                                    &encode_block_changed_ack(use_pkt.sequence),
+                                )
+                                .await?;
+                                continue;
+                            }
+
                             let place_item_key: Option<&str> = held_stack
                                 .key()
                                 .filter(|&k| {
@@ -2868,6 +3040,7 @@ async fn handle_play(
                                                     s2c::BLOCK_UPDATE,
                                                     encode_block_update(epos.0, epos.1, epos.2, est),
                                                 );
+                                                state.world.schedule_fluid_and_neighbors(epos);
                                                 if sky_world::lighting::block_emission(est) > 0 {
                                                     relight_chunks.insert(ChunkPos {
                                                         x: epos.0.div_euclid(16),
@@ -3126,4 +3299,91 @@ async fn handle_play(
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn apply_bucket_interaction(
+    conn: &mut FramedConnection,
+    state: &SharedServerState,
+    entity_id: i32,
+    username: &str,
+    uuid: Uuid,
+    game_mode: GameMode,
+    held_slot: usize,
+    held_stack: ItemStack,
+    clicked_pos: (i32, i32, i32),
+    adj_pos: (i32, i32, i32),
+    sneaking: bool,
+) -> Result<()> {
+    use sky_protocol::generated_packets::play::clientbound as s2c;
+    let Some(held_key) = held_stack.key() else {
+        return Ok(());
+    };
+    let Some((replacement_key, edits)) = sky_world::fluids::resolve_bucket_interaction(
+        held_key,
+        clicked_pos,
+        adj_pos,
+        sneaking,
+        &|qx, qy, qz| state.world.get_block(qx, qy, qz),
+    ) else {
+        return Ok(());
+    };
+
+    let mut applied_any = false;
+    let mut relight_chunks = HashSet::new();
+    for (epos, est) in edits {
+        let mut bev = BlockChangeEvent {
+            player_username: username.to_owned(),
+            player_uuid: uuid,
+            pos: epos,
+            kind: BlockChangeKind::Place,
+            new_state_id: est,
+            cancelled: false,
+        };
+        state.plugins.fire_block_change(&mut bev);
+        if bev.cancelled {
+            continue;
+        }
+        let prev = state.world.get_block(epos.0, epos.1, epos.2);
+        if state.world.set_block(epos.0, epos.1, epos.2, est) {
+            applied_any = true;
+            state.world.broadcast_all(
+                s2c::BLOCK_UPDATE,
+                encode_block_update(epos.0, epos.1, epos.2, est),
+            );
+            state.world.schedule_fluid_and_neighbors(epos);
+            if sky_world::lighting::block_emission(prev) > 0
+                || sky_world::lighting::block_emission(est) > 0
+            {
+                relight_chunks.insert(ChunkPos {
+                    x: epos.0.div_euclid(16),
+                    z: epos.2.div_euclid(16),
+                });
+            }
+        }
+    }
+
+    for cpos in relight_chunks {
+        if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
+            state.world.broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+        }
+    }
+
+    if applied_any
+        && game_mode == GameMode::Survival
+        && let Some(new_item) = ItemStack::from_key(replacement_key, 1)
+        && let Some(inv_after) = state.world.mutate_player(entity_id, |p| {
+            if p.inventory.main[held_slot].count > 1 {
+                p.inventory.main[held_slot].count -= 1;
+                let rem = p.inventory.insert(new_item);
+                let _ = rem;
+            } else {
+                p.inventory.main[held_slot] = new_item;
+            }
+            p.inventory.clone()
+        })
+    {
+        sync_player_inventory(conn, &inv_after).await?;
+    }
+    Ok(())
 }

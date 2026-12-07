@@ -1,7 +1,18 @@
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
+pub const MAX_AIR_SUPPLY: i32 = 300;
 
-/// Survival health, hunger, saturation, exhaustion, hurt invulnerability, fall-damage, and XP state.
+/// Outcome of ticking fluid/fire survival hazards for one player tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FluidVitalsOutcome {
+    pub health_changed: bool,
+    pub air_changed: bool,
+    pub fire_changed: bool,
+    pub hurt_by_fluid: bool,
+}
+
+/// Survival health, hunger, saturation, exhaustion, hurt invulnerability, fall-damage,
+/// air supply, fire/lava timers, and XP state.
 #[derive(Debug, Clone, Copy)]
 pub struct PlayerVitals {
     pub health: f32,
@@ -11,6 +22,10 @@ pub struct PlayerVitals {
     pub fall_distance: f32,
     pub last_y: f64,
     pub hurt_invuln_ticks: u8,
+    pub air_supply: i32,
+    pub fire_ticks: i32,
+    pub lava_hurt_cooldown: u8,
+    pub fire_hurt_cooldown: u8,
     pub total_xp: i32,
     pub xp_level: i32,
     pub xp_progress: f32,
@@ -42,6 +57,10 @@ impl PlayerVitals {
             fall_distance: 0.0,
             last_y: spawn_y,
             hurt_invuln_ticks: 0,
+            air_supply: MAX_AIR_SUPPLY,
+            fire_ticks: 0,
+            lava_hurt_cooldown: 0,
+            fire_hurt_cooldown: 0,
             total_xp: 0,
             xp_level: 0,
             xp_progress: 0.0,
@@ -186,5 +205,124 @@ impl PlayerVitals {
             return true;
         }
         false
+    }
+
+    /// Steps underwater oxygen supply (`air_supply`), drowning, lava damage, and fire burning.
+    pub fn tick_fluids(
+        &mut self,
+        head_in_water: bool,
+        feet_in_water_or_rain: bool,
+        in_lava: bool,
+        in_fire: bool,
+        armor_points: u8,
+        vulnerable: bool,
+    ) -> FluidVitalsOutcome {
+        let mut out = FluidVitalsOutcome::default();
+        self.lava_hurt_cooldown = self.lava_hurt_cooldown.saturating_sub(1);
+        self.fire_hurt_cooldown = self.fire_hurt_cooldown.saturating_sub(1);
+
+        if !vulnerable || self.is_dead() {
+            if self.air_supply != MAX_AIR_SUPPLY {
+                self.air_supply = MAX_AIR_SUPPLY;
+                out.air_changed = true;
+            }
+            if self.fire_ticks > 0 {
+                self.fire_ticks = 0;
+                out.fire_changed = true;
+            }
+            return out;
+        }
+
+        // 1. Air supply & drowning
+        let prev_air = self.air_supply;
+        if head_in_water {
+            self.air_supply -= 1;
+            if self.air_supply <= -20 {
+                self.air_supply = 0;
+                // Drowning bypasses armor in Vanilla
+                if self.apply_damage_with_armor(2.0, 0) > 0.0 {
+                    out.health_changed = true;
+                    out.hurt_by_fluid = true;
+                }
+            }
+        } else if self.air_supply < MAX_AIR_SUPPLY {
+            self.air_supply = (self.air_supply + 4).min(MAX_AIR_SUPPLY);
+        }
+        out.air_changed = self.air_supply != prev_air;
+
+        // 2. Lava & Fire burning
+        let was_on_fire = self.fire_ticks > 0;
+        if in_lava {
+            self.fall_distance = 0.0;
+            self.fire_ticks = self.fire_ticks.max(300);
+            if self.lava_hurt_cooldown == 0 {
+                if self.apply_damage_with_armor(4.0, armor_points) > 0.0 {
+                    out.health_changed = true;
+                    out.hurt_by_fluid = true;
+                }
+                self.lava_hurt_cooldown = 10;
+            }
+        } else if in_fire {
+            self.fire_ticks = self.fire_ticks.max(160);
+            if self.fire_hurt_cooldown == 0 {
+                if self.apply_damage_with_armor(1.0, armor_points) > 0.0 {
+                    out.health_changed = true;
+                    out.hurt_by_fluid = true;
+                }
+                self.fire_hurt_cooldown = 10;
+            }
+        }
+
+        if feet_in_water_or_rain && !in_lava {
+            self.fire_ticks = 0;
+        } else if self.fire_ticks > 0 {
+            self.fire_ticks -= 1;
+            if !in_lava
+                && !in_fire
+                && self.fire_ticks > 0
+                && self.fire_ticks % 20 == 0
+                && self.apply_damage_with_armor(1.0, armor_points) > 0.0
+            {
+                out.health_changed = true;
+                out.hurt_by_fluid = true;
+            }
+        }
+        out.fire_changed = was_on_fire != (self.fire_ticks > 0);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drowning_drains_air_and_deals_armorless_damage() {
+        let mut v = PlayerVitals::new_full(64.0);
+        for _ in 0..320 {
+            v.tick_fluids(true, true, false, false, 20, true);
+        }
+        assert!(
+            v.health < MAX_HEALTH,
+            "submerged player should take drowning damage"
+        );
+        assert_eq!(v.air_supply, 0);
+
+        let r = v.tick_fluids(false, false, false, false, 0, true);
+        assert!(r.air_changed);
+        assert_eq!(v.air_supply, 4);
+    }
+
+    #[test]
+    fn lava_sets_fire_and_water_extinguishes() {
+        let mut v = PlayerVitals::new_full(64.0);
+        let r1 = v.tick_fluids(false, false, true, false, 0, true);
+        assert!(r1.health_changed);
+        assert!(r1.fire_changed);
+        assert!(v.fire_ticks > 0);
+
+        let r2 = v.tick_fluids(false, true, false, false, 0, true);
+        assert!(r2.fire_changed);
+        assert_eq!(v.fire_ticks, 0);
     }
 }
