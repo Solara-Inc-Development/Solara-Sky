@@ -225,4 +225,33 @@ mod tests {
         assert_eq!(mr.read_varint().unwrap(), 5); // Pose.CROUCHING
         assert_eq!(mr.read_u8().unwrap(), 0xFF); // EOF_MARKER
     }
+
+    #[test]
+    fn player_info_add_preserves_textures_property() {
+        let uid = Uuid::new_v4();
+        let bytes = encode_player_info_add(&[PlayerInfoEntry {
+            uuid: uid,
+            username: "Alex".into(),
+            properties: vec![ProfileProperty {
+                name: "textures".into(),
+                value: "eyJ0ZXh0dXJlcyI6e319".into(),
+                signature: Some("sig123".into()),
+            }],
+            game_mode: GameMode::Survival,
+            latency_ms: 15,
+        }]);
+        let mut r = PacketReader::new(&bytes);
+        assert_eq!(r.read_u8().unwrap(), 0b0001_1101);
+        assert_eq!(r.read_varint().unwrap(), 1);
+        assert_eq!(r.read_uuid().unwrap(), uid);
+        assert_eq!(r.read_string(16).unwrap(), "Alex");
+        assert_eq!(r.read_varint().unwrap(), 1);
+        assert_eq!(r.read_string(64).unwrap(), "textures");
+        assert_eq!(r.read_string(32767).unwrap(), "eyJ0ZXh0dXJlcyI6e319");
+        assert!(r.read_bool().unwrap());
+        assert_eq!(r.read_string(1024).unwrap(), "sig123");
+        assert_eq!(r.read_varint().unwrap(), GameMode::Survival as i32);
+        assert!(r.read_bool().unwrap());
+        assert_eq!(r.read_varint().unwrap(), 15);
+    }
 }

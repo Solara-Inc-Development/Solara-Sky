@@ -398,7 +398,24 @@ pub fn encode_command_suggestions(
     w.into_inner()
 }
 
-/// Encodes `ClientboundSoundPacket` (`Holder<SoundEvent>` registry ID + 1, source, fixed-point pos * 8, vol, pitch, seed).
+/// Vanilla `SoundSource` category ordinals in MC `26.3` (`777`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SoundSource {
+    Master = 0,
+    Music = 1,
+    Records = 2,
+    Weather = 3,
+    Blocks = 4,
+    Hostile = 5,
+    Neutral = 6,
+    Players = 7,
+    Ambient = 8,
+    Voice = 9,
+    Ui = 10,
+}
+
+/// Encodes `ClientboundSoundPacket` (`0x77`: `Holder<SoundEvent>` registry ID + 1, source, fixed-point pos * 8, vol, pitch, seed).
 pub fn encode_sound_effect(
     sound_registry_id: u32,
     source_category: i32,
@@ -413,6 +430,25 @@ pub fn encode_sound_effect(
     w.write_i32((pos[0] * 8.0) as i32);
     w.write_i32((pos[1] * 8.0) as i32);
     w.write_i32((pos[2] * 8.0) as i32);
+    w.write_f32(volume);
+    w.write_f32(pitch);
+    w.write_i64(seed);
+    w.into_inner()
+}
+
+/// Encodes `ClientboundSoundEntityPacket` (`0x76`: `Holder<SoundEvent>` registry ID + 1, source, entity ID, vol, pitch, seed).
+pub fn encode_sound_entity(
+    sound_registry_id: u32,
+    source_category: i32,
+    entity_id: i32,
+    volume: f32,
+    pitch: f32,
+    seed: i64,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(32);
+    w.write_varint((sound_registry_id + 1) as i32);
+    w.write_varint(source_category);
+    w.write_varint(entity_id);
     w.write_f32(volume);
     w.write_f32(pitch);
     w.write_i64(seed);
@@ -757,5 +793,33 @@ mod tests {
         assert_eq!(rbar.read_varint().unwrap(), 1);
         assert_eq!(rbar.read_varint().unwrap(), 7);
         assert_eq!(rbar.read_varint().unwrap(), 0); // crafting_shapeless
+
+        // Phase 16: SoundEffect & SoundEntity packets
+        let se = encode_sound_effect(
+            42,
+            SoundSource::Blocks as i32,
+            [8.5, -59.0, 9.25],
+            1.0,
+            0.95,
+            123456,
+        );
+        let mut ser = PacketReader::new(&se);
+        assert_eq!(ser.read_varint().unwrap(), 43); // registry_id + 1
+        assert_eq!(ser.read_varint().unwrap(), SoundSource::Blocks as i32);
+        assert_eq!(ser.read_i32().unwrap(), 68);
+        assert_eq!(ser.read_i32().unwrap(), -472);
+        assert_eq!(ser.read_i32().unwrap(), 74);
+        assert!((ser.read_f32().unwrap() - 1.0).abs() < 1e-6);
+        assert!((ser.read_f32().unwrap() - 0.95).abs() < 1e-6);
+        assert_eq!(ser.read_i64().unwrap(), 123456);
+
+        let see = encode_sound_entity(99, SoundSource::Players as i32, 17, 0.8, 1.1, -999);
+        let mut seer = PacketReader::new(&see);
+        assert_eq!(seer.read_varint().unwrap(), 100);
+        assert_eq!(seer.read_varint().unwrap(), SoundSource::Players as i32);
+        assert_eq!(seer.read_varint().unwrap(), 17);
+        assert!((seer.read_f32().unwrap() - 0.8).abs() < 1e-6);
+        assert!((seer.read_f32().unwrap() - 1.1).abs() < 1e-6);
+        assert_eq!(seer.read_i64().unwrap(), -999);
     }
 }
