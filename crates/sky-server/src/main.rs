@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod config;
 pub mod net;
+pub mod sounds;
 pub mod tick;
 pub mod world_state;
 

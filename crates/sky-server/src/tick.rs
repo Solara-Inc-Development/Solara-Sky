@@ -330,6 +330,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for (mob, hurt_yaw, died) in outcome.arrow_hit_mobs {
+        crate::sounds::broadcast_arrow_hit_sound(&state.world, mob.entity_id);
+        crate::sounds::broadcast_mob_hurt_sound(&state.world, mob.entity_id);
         state.world.broadcast_all(
             generated_packets::play::clientbound::HURT_ANIMATION,
             encode_hurt_animation(mob.entity_id, hurt_yaw),
@@ -379,6 +381,7 @@ pub fn run_parallel_region_tick(
         );
     }
     for (victim, hurt_yaw) in outcome.zombie_hits {
+        crate::sounds::broadcast_player_hurt_sound(&state.world, victim.entity_id);
         state.world.broadcast_all(
             generated_packets::play::clientbound::HURT_ANIMATION,
             encode_hurt_animation(victim.entity_id, hurt_yaw),
@@ -407,6 +410,7 @@ pub fn run_parallel_region_tick(
         );
     }
     for (pid, vitals) in outcome.fluid_hurt_players {
+        crate::sounds::broadcast_player_hurt_sound(&state.world, pid);
         state.world.broadcast_all(
             generated_packets::play::clientbound::HURT_ANIMATION,
             encode_hurt_animation(pid, 0.0),

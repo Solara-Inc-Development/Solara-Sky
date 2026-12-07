@@ -1527,6 +1527,7 @@ async fn handle_play(
         inventory: starter_inv.clone(),
         effects: PlayerEffects::new(),
         bed_spawn: None,
+        step_distance: 0.0,
     };
     let _online_guard =
         OnlinePlayerGuard::acquire(&state.online_players, &state.world, self_player);
@@ -1798,44 +1799,20 @@ async fn handle_play(
                         player_pos = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
                         let flags = r.read_u8()?;
                         let on_ground = (flags & 1) != 0;
-                        if let Some((vitals, fall_dmg)) = state.world.record_player_movement(
+                        apply_player_move_updates(
+                            conn,
+                            state,
                             entity_id,
+                            username,
                             player_pos,
                             player_yaw,
                             player_pitch,
                             on_ground,
-                        ) {
-                            conn.send_packet(
-                                s2c::SET_HEALTH,
-                                &encode_set_health(vitals.health, vitals.food, vitals.saturation),
-                            )
-                            .await?;
-                            if fall_dmg > 0.0 {
-                                state.world.broadcast_all(
-                                    s2c::HURT_ANIMATION,
-                                    encode_hurt_animation(entity_id, 0.0),
-                                );
-                                if vitals.is_dead() {
-                                    state.world.broadcast_all(
-                                        s2c::SYSTEM_CHAT,
-                                        encode_system_chat(&format!("{username} hit the ground too hard"), false),
-                                    );
-                                }
-                            }
-                        }
-                        state.world.broadcast_others(
-                            entity_id,
-                            s2c::TELEPORT_ENTITY,
-                            encode_teleport_entity(entity_id, player_pos, player_yaw, player_pitch, on_ground),
-                        );
-                        let new_center = ChunkPos {
-                            x: (player_pos[0].floor() as i32).div_euclid(16),
-                            z: (player_pos[2].floor() as i32).div_euclid(16),
-                        };
-                        if new_center != current_center {
-                            current_center = new_center;
-                            stream_missing_chunks(conn, current_center, view_radius, &mut loaded_chunks, &state.world).await?;
-                        }
+                            view_radius,
+                            &mut current_center,
+                            &mut loaded_chunks,
+                        )
+                        .await?;
                     }
                     c2s::MOVE_PLAYER_POS_ROT => {
                         let mut r = PacketReader::new(&payload);
@@ -1844,44 +1821,20 @@ async fn handle_play(
                         player_pitch = r.read_f32()?;
                         let flags = r.read_u8()?;
                         let on_ground = (flags & 1) != 0;
-                        if let Some((vitals, fall_dmg)) = state.world.record_player_movement(
+                        apply_player_move_updates(
+                            conn,
+                            state,
                             entity_id,
+                            username,
                             player_pos,
                             player_yaw,
                             player_pitch,
                             on_ground,
-                        ) {
-                            conn.send_packet(
-                                s2c::SET_HEALTH,
-                                &encode_set_health(vitals.health, vitals.food, vitals.saturation),
-                            )
-                            .await?;
-                            if fall_dmg > 0.0 {
-                                state.world.broadcast_all(
-                                    s2c::HURT_ANIMATION,
-                                    encode_hurt_animation(entity_id, 0.0),
-                                );
-                                if vitals.is_dead() {
-                                    state.world.broadcast_all(
-                                        s2c::SYSTEM_CHAT,
-                                        encode_system_chat(&format!("{username} hit the ground too hard"), false),
-                                    );
-                                }
-                            }
-                        }
-                        state.world.broadcast_others(
-                            entity_id,
-                            s2c::TELEPORT_ENTITY,
-                            encode_teleport_entity(entity_id, player_pos, player_yaw, player_pitch, on_ground),
-                        );
-                        let new_center = ChunkPos {
-                            x: (player_pos[0].floor() as i32).div_euclid(16),
-                            z: (player_pos[2].floor() as i32).div_euclid(16),
-                        };
-                        if new_center != current_center {
-                            current_center = new_center;
-                            stream_missing_chunks(conn, current_center, view_radius, &mut loaded_chunks, &state.world).await?;
-                        }
+                            view_radius,
+                            &mut current_center,
+                            &mut loaded_chunks,
+                        )
+                        .await?;
                     }
                     c2s::PLAYER_INPUT => {
                         let mut r = PacketReader::new(&payload);
@@ -1944,6 +1897,7 @@ async fn handle_play(
                                 state.world.attack_mob(target_id, player_pos, weapon_dmg.max(5.0))
                             {
                                 hit_landed = true;
+                                crate::sounds::broadcast_mob_hurt_sound(&state.world, mob.entity_id);
                                 state.world.broadcast_all(
                                     s2c::HURT_ANIMATION,
                                     encode_hurt_animation(mob.entity_id, hurt_yaw),
@@ -2030,6 +1984,10 @@ async fn handle_play(
                                 state.world.broadcast_all(
                                     s2c::HURT_ANIMATION,
                                     encode_hurt_animation(victim.entity_id, hurt_yaw),
+                                );
+                                crate::sounds::broadcast_player_hurt_sound(
+                                    &state.world,
+                                    victim.entity_id,
                                 );
                                 state.world.send_direct(
                                     victim.entity_id,
@@ -2264,6 +2222,7 @@ async fn handle_play(
                                     }).flatten().map(Some)
                                 };
                                 if let Some(maybe_inv) = can_shoot {
+                                    crate::sounds::broadcast_bow_shoot_sound(&state.world, entity_id);
                                     let arrow_id =
                                         state.next_entity_id.fetch_add(1, Ordering::Relaxed);
                                     let eye = [player_pos[0], player_pos[1] + 1.62, player_pos[2]];
@@ -2332,6 +2291,7 @@ async fn handle_play(
                                     }
                                 })
                             {
+                                crate::sounds::broadcast_eat_sound(&state.world, entity_id);
                                 conn.send_packet(
                                     s2c::SET_HEALTH,
                                     &encode_set_health(vitals.health, vitals.food, vitals.saturation),
@@ -2515,6 +2475,11 @@ async fn handle_play(
                                     && old_state != air
                                     && state.world.set_block(bx, by, bz, post_break_state)
                                 {
+                                    crate::sounds::broadcast_block_break_sound(
+                                        &state.world,
+                                        old_state,
+                                        (bx, by, bz),
+                                    );
                                     state.world.broadcast_all(
                                         s2c::BLOCK_UPDATE,
                                         encode_block_update(bx, by, bz, post_break_state),
@@ -2772,6 +2737,12 @@ async fn handle_play(
                                     state.world.open_container_window(entity_id, menu, use_pkt.pos)
                                     && let Some(menu_proto_id) = snap.menu.menu_protocol_id()
                                 {
+                                    if matches!(snap.menu, MenuKind::Chest) {
+                                        crate::sounds::broadcast_chest_open_sound(
+                                            &state.world,
+                                            use_pkt.pos,
+                                        );
+                                    }
                                     conn.send_packet(
                                         s2c::OPEN_SCREEN,
                                         &encode_open_screen(
@@ -2859,8 +2830,18 @@ async fn handle_play(
                                         &|qx, qy, qz| state.world.get_block(qx, qy, qz),
                                     )
                             {
+                                let mut door_sound_sent = false;
                                 for (epos, est) in toggle_edits {
                                     if state.world.set_block(epos.0, epos.1, epos.2, est) {
+                                        if !door_sound_sent {
+                                            door_sound_sent = true;
+                                            crate::sounds::broadcast_door_toggle_sound(
+                                                &state.world,
+                                                clicked_bare,
+                                                est,
+                                                epos,
+                                            );
+                                        }
                                         state.world.broadcast_all(
                                             s2c::BLOCK_UPDATE,
                                             encode_block_update(epos.0, epos.1, epos.2, est),
@@ -3035,6 +3016,13 @@ async fn handle_play(
                                         let mut relight_chunks = HashSet::new();
                                         for (epos, est) in edits {
                                             if state.world.set_block(epos.0, epos.1, epos.2, est) {
+                                                if !applied_any {
+                                                    crate::sounds::broadcast_block_place_sound(
+                                                        &state.world,
+                                                        est,
+                                                        epos,
+                                                    );
+                                                }
                                                 applied_any = true;
                                                 state.world.broadcast_all(
                                                     s2c::BLOCK_UPDATE,
@@ -3089,6 +3077,7 @@ async fn handle_play(
                                         }
                                     })
                             {
+                                crate::sounds::broadcast_eat_sound(&state.world, entity_id);
                                 conn.send_packet(
                                     s2c::SET_HEALTH,
                                     &encode_set_health(
@@ -3302,6 +3291,72 @@ async fn handle_play(
 }
 
 #[allow(clippy::too_many_arguments)]
+async fn apply_player_move_updates(
+    conn: &mut FramedConnection,
+    state: &SharedServerState,
+    entity_id: i32,
+    username: &str,
+    player_pos: [f64; 3],
+    player_yaw: f32,
+    player_pitch: f32,
+    on_ground: bool,
+    view_radius: i32,
+    current_center: &mut ChunkPos,
+    loaded_chunks: &mut HashSet<ChunkPos>,
+) -> Result<()> {
+    use sky_protocol::generated_packets::play::clientbound as s2c;
+    if let Some((vitals, fall_dmg)) = state.world.record_player_movement(
+        entity_id,
+        player_pos,
+        player_yaw,
+        player_pitch,
+        on_ground,
+    ) {
+        conn.send_packet(
+            s2c::SET_HEALTH,
+            &encode_set_health(vitals.health, vitals.food, vitals.saturation),
+        )
+        .await?;
+        if fall_dmg > 0.0 {
+            crate::sounds::broadcast_player_hurt_sound(&state.world, entity_id);
+            state
+                .world
+                .broadcast_all(s2c::HURT_ANIMATION, encode_hurt_animation(entity_id, 0.0));
+            if vitals.is_dead() {
+                state.world.broadcast_all(
+                    s2c::SYSTEM_CHAT,
+                    encode_system_chat(&format!("{username} hit the ground too hard"), false),
+                );
+            }
+        }
+    }
+    if let Some((below_state, step_pos)) = state.world.take_step_sound_block(entity_id) {
+        crate::sounds::broadcast_player_step_sound(&state.world, below_state, step_pos);
+    }
+    state.world.broadcast_others(
+        entity_id,
+        s2c::TELEPORT_ENTITY,
+        encode_teleport_entity(entity_id, player_pos, player_yaw, player_pitch, on_ground),
+    );
+    let new_center = ChunkPos {
+        x: (player_pos[0].floor() as i32).div_euclid(16),
+        z: (player_pos[2].floor() as i32).div_euclid(16),
+    };
+    if new_center != *current_center {
+        *current_center = new_center;
+        stream_missing_chunks(
+            conn,
+            *current_center,
+            view_radius,
+            loaded_chunks,
+            &state.world,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn apply_bucket_interaction(
     conn: &mut FramedConnection,
     state: &SharedServerState,
@@ -3346,6 +3401,9 @@ async fn apply_bucket_interaction(
         }
         let prev = state.world.get_block(epos.0, epos.1, epos.2);
         if state.world.set_block(epos.0, epos.1, epos.2, est) {
+            if !applied_any {
+                crate::sounds::broadcast_bucket_sound(&state.world, held_key, epos);
+            }
             applied_any = true;
             state.world.broadcast_all(
                 s2c::BLOCK_UPDATE,

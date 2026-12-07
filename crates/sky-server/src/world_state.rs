@@ -103,6 +103,7 @@ pub struct ConnectedPlayer {
     pub inventory: PlayerInventory,
     pub effects: PlayerEffects,
     pub bed_spawn: Option<[f64; 3]>,
+    pub step_distance: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -781,15 +782,16 @@ impl LiveWorld {
         p.pitch_deg = pitch;
         p.on_ground = on_ground;
 
+        let dx = pos[0] - prev_pos[0];
+        let dz = pos[2] - prev_pos[2];
+        let horiz = (dx * dx + dz * dz).sqrt();
+        if on_ground && !p.sneaking && (0.01..8.0).contains(&horiz) {
+            p.step_distance += horiz;
+        }
         let vulnerable = matches!(p.game_mode, GameMode::Survival | GameMode::Adventure);
         let mut hunger_changed = false;
-        if vulnerable && p.sprinting {
-            let dx = pos[0] - prev_pos[0];
-            let dz = pos[2] - prev_pos[2];
-            let horiz = (dx * dx + dz * dz).sqrt();
-            if (0.01..8.0).contains(&horiz) {
-                hunger_changed = p.vitals.add_exhaustion((horiz as f32) * 0.1);
-            }
+        if vulnerable && p.sprinting && (0.01..8.0).contains(&horiz) {
+            hunger_changed = p.vitals.add_exhaustion((horiz as f32) * 0.1);
         }
 
         let feet_x = pos[0].floor() as i32;
@@ -815,6 +817,27 @@ impl LiveWorld {
             p.vitals.update_movement(pos[1], on_ground, vulnerable)
         };
         (dmg > 0.0 || hunger_changed).then_some((p.vitals, dmg))
+    }
+
+    /// Consumes a full `1.8`-block stride on ground and returns the non-air supporting block state.
+    pub fn take_step_sound_block(&self, entity_id: i32) -> Option<(u32, [f64; 3])> {
+        let pos = {
+            let mut guard = self.players.write().expect("players lock");
+            let p = guard.get_mut(&entity_id)?;
+            if !p.on_ground || p.step_distance < 1.8 {
+                return None;
+            }
+            p.step_distance = (p.step_distance - 1.8).min(1.8);
+            p.position
+        };
+        let bx = pos[0].floor() as i32;
+        let by = (pos[1] - 0.1).floor() as i32;
+        let bz = pos[2].floor() as i32;
+        let st = self.get_block(bx, by, bz);
+        (st != sky_world::generated_blocks::default_state::AIR
+            && !is_water_or_waterlogged(st)
+            && !is_lava(st))
+        .then_some((st, pos))
     }
 
     pub fn mutate_player<R>(
