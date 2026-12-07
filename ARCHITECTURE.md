@@ -42,7 +42,7 @@ flowchart TD
 | `crates/sky-command` | Command specification registry and `ClientboundCommandSuggestionsPacket` `Tab` auto-completer. |
 | `crates/sky-api` | Native Rust plugin trait (`SkyPlugin`) and typed server events. |
 | `crates/sky-scripting` | Lightweight pure-Rust `.lua` plugin interpreter loading `plugins/*.lua` at startup. |
-| `crates/sky-server` | Binary entrypoint (`solara-sky`), `tokio` TCP listener, Folia-inspired region ticker, TPS/MSPT profiler, and JSON ACL (`ops`, `whitelist`, `banned-players`). |
+| `crates/sky-server` | Binary entrypoint (`solara-sky`), `tokio` TCP listener, Folia-inspired region ticker, `SOUND`/`SOUND_ENTITY` material & combat audio dispatcher (`sounds.rs`), TPS/MSPT profiler, and JSON ACL (`ops`, `whitelist`, `banned-players`). |
 | `tools/mc-codegen` | Offline code generator reading official Mojang `--reports` JSON outputs. |
 
 ---

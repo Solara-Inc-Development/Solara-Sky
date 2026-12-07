@@ -30,9 +30,9 @@
 | **Phase 12** | Full Vanilla Container/Window Protocol (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace) | **Completed** (`ee2e4bb`) |
 | **Phase 13** | Runtime Data-Pack Loader — All `1,200+` Vanilla Recipes & Block Loot Tables (read from the admin's local official data; zero Mojang files in Git) | **Completed** (`05f5c65`) |
 | **Phase 14** | Full Block-State Placement (Stairs, Slabs, Fences, Walls, Doors, Trapdoors, Torches, Lanterns, Log Axis) | **Completed** (`e94c8e7`) |
-| **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | **Completed** |
-| **Phase 16** | Server Sound Event Dispatch & Mojang Skin/Cape Profile Forwarding | Planned (next, on approval) |
-| **Phase 17** | Singleplayer Loopback Mode (local launch by a client), World Seeds & Core Admin Commands (`/seed`, `/gamemode`, `/tp`, `/give`) | Planned |
+| **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | **Completed** (`fabb0ef`) |
+| **Phase 16** | Server Sound Event Dispatch (`SOUND` / `SOUND_ENTITY`) & Mojang Skin/Cape Profile Forwarding | **Completed** (`55750a9`) |
+| **Phase 17** | Singleplayer Loopback Mode (local launch by a client), World Seeds & Core Admin Commands (`/seed`, `/gamemode`, `/tp`, `/give`) | Planned (next, on approval) |
 | **Phase 18** | Enchanting Table, Anvil, Grindstone, Core Enchantments, Crops, Bone Meal, Animal Breeding & Shears | Planned |
 
 ## Stage 2 — Beat-the-Game Progression: Nether, End, Bosses & Mobility (`Phases 19–25`)

@@ -4,7 +4,14 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
-## [Phase 15 — Cellular Fluids (`0..7`), Buckets, Cobble/Stone/Obsidian, Drowning & Fire/Lava Damage] — 2026-12-07
+## [Phase 16 — Server Sound Dispatch (`SOUND`/`SOUND_ENTITY`) & Profile Texture Forwarding] — 2026-12-07 (`b0b938b`..`55750a9`)
+### Added
+- Added `SoundSource` enum (`0..=10`: `Master`, `Music`, `Records`, `Weather`, `Blocks`, `Hostile`, `Neutral`, `Players`, `Ambient`, `Voice`, `Ui`) and bytecode-verified `encode_sound_entity` (`0x76`: `Holder<SoundEvent>` `registry_id + 1`, `SoundSource`, `entity_id`, `volume`, `pitch`, `seed`) alongside `encode_sound_effect` (`0x77`) and `textures` `ProfileProperty` round-trip tests in `crates/sky-protocol/src/{survival.rs,entities.rs}`.
+- Added `crates/sky-server/src/sounds.rs` mapping block materials (`stone`, `grass`, `gravel`, `sand`, `snow`, `glass`, `wool`, `wood`, `metal`) to MC `26.3` `generated_sounds::id::*` events and dispatching `SOUND` / `SOUND_ENTITY` across block breaks/places, `1.8`-block stride ground footsteps (`ConnectedPlayer::step_distance`), melee/arrow/mob/zombie/fall/fluid hurt events, food eating, Chest open, Wooden/Iron Door toggle, Bow shoot, and Bucket fill/empty in `net.rs`, `tick.rs`, and `world_state.rs`, expanding automated tests to **`56/56`** passing (`0` warnings).
+
+---
+
+## [Phase 15 — Cellular Fluids (`0..7`), Buckets, Cobble/Stone/Obsidian, Drowning & Fire/Lava Damage] — 2026-12-07 (`fabb0ef`)
 ### Added
 - Added `crates/sky-world/src/fluids.rs` implementing a deduplicated `FluidTickQueue` (`5`-tick Water, `30`-tick Overworld Lava, `30`-tick Fire), cellular flow (`level = 0..7` + falling `8`) with 4-block shortest-path `slope_distance` lookahead, infinite water source formation (`2+` horizontal sources over solid/source), lava+water reactions (`obsidian` on source, `cobblestone`/`stone` on flowing/falling), fragile block wash-away drops, limited fire spread & rain extinguishment, `resolve_bucket_interaction` (including `waterlogged` fill/empty), and `raycast_fluid_or_block` for server-side `USE_ITEM` bucket handling.
 - Updated `sky-world/src/lighting.rs` (`lava` and `fire` block light `15`, `soul_fire` `10`, `lava` opacity `15`) and `sky-world/src/placement.rs` (`is_water_at` waterlogged support).
