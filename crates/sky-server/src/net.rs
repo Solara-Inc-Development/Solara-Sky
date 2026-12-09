@@ -1,8 +1,8 @@
 use crate::admin::AccessControl;
-use crate::config::{ProxyMode, ServerProperties, SkyConfig};
+use crate::config::{ProxyMode, ServerProperties, SkyConfig, parse_world_seed};
 use crate::tick::TickProfiler;
 use crate::world_state::{
-    ActiveMining, BroadcastEvent, ConnectedPlayer, LiveWorld, OpenContainerState, WORLD_SEED,
+    ActiveMining, BroadcastEvent, ConnectedPlayer, LiveWorld, OpenContainerState,
 };
 use anyhow::{Context, Result, bail};
 use rand::RngCore;
@@ -23,12 +23,13 @@ use sky_inventory::{ClickMode, ItemStack, MenuKind, PlayerInventory, ToolCategor
 use sky_projectile::WorldArrow;
 use sky_protocol::buf::{PacketReader, PacketWriter};
 use sky_protocol::config_play::{
-    AcceptTeleportC2s, GAME_EVENT_CHANGE_GAME_MODE, GAME_EVENT_START_WAITING_CHUNKS, GameMode,
-    KnownPack, PlayLoginS2c, PlayerActionC2s, UseItemOnC2s, decode_chat_command,
+    AcceptTeleportC2s, Difficulty, GAME_EVENT_CHANGE_GAME_MODE, GAME_EVENT_START_WAITING_CHUNKS,
+    GameMode, KnownPack, PlayLoginS2c, PlayerActionC2s, UseItemOnC2s, decode_chat_command,
     decode_chat_message, decode_select_known_packs, encode_block_changed_ack, encode_block_update,
-    encode_brand_payload, encode_enabled_features, encode_game_event, encode_nbt_disconnect,
-    encode_player_position, encode_registry_data_known, encode_select_known_packs,
-    encode_set_chunk_cache_center, encode_system_chat, encode_update_tags,
+    encode_brand_payload, encode_change_difficulty, encode_enabled_features, encode_game_event,
+    encode_nbt_disconnect, encode_player_position, encode_registry_data_known,
+    encode_select_known_packs, encode_set_chunk_cache_center, encode_system_chat,
+    encode_update_tags,
 };
 use sky_protocol::crypto::{MinecraftCipher, mojang_server_hash};
 use sky_protocol::entities::{
@@ -97,6 +98,9 @@ pub struct SharedServerState {
     pub online_players: AtomicUsize,
     pub next_entity_id: AtomicI32,
     pub world: LiveWorld,
+    pub singleplayer_local: bool,
+    pub singleplayer_owner: std::sync::Mutex<Option<String>>,
+    pub shutdown_notify: tokio::sync::Notify,
 }
 
 impl SharedServerState {
@@ -105,6 +109,18 @@ impl SharedServerState {
         props: ServerProperties,
         sky_cfg: SkyConfig,
         plugins: PluginManager,
+    ) -> Result<Self> {
+        let world_dir = config_dir.join("world");
+        Self::new_with_options(config_dir, &world_dir, props, sky_cfg, plugins, false)
+    }
+
+    pub fn new_with_options(
+        config_dir: &Path,
+        world_dir: &Path,
+        props: ServerProperties,
+        sky_cfg: SkyConfig,
+        plugins: PluginManager,
+        singleplayer_local: bool,
     ) -> Result<Self> {
         let rsa_key = if props.online_mode && sky_cfg.proxy.mode == ProxyMode::None {
             let mut rng = rand::thread_rng();
@@ -129,8 +145,15 @@ impl SharedServerState {
         let acl = AccessControl::load_or_create(config_dir)?;
         let profiler = TickProfiler::new(sky_cfg.performance.target_tps);
         let radius = i32::from(props.view_distance.clamp(2, 16));
-        let region_dir = config_dir.join("world").join("region");
-        let world = LiveWorld::load_or_generate(region_dir, radius.min(6))?;
+        let region_dir = world_dir.join("region");
+        let seed = parse_world_seed(&props.level_seed);
+        let difficulty = Difficulty::from_name(&props.difficulty);
+        let world = LiveWorld::load_or_generate_with_config(
+            region_dir,
+            radius.min(6),
+            seed,
+            difficulty,
+        )?;
 
         Ok(Self {
             props,
@@ -143,26 +166,27 @@ impl SharedServerState {
             online_players: AtomicUsize::new(0),
             next_entity_id: AtomicI32::new(100),
             world,
+            singleplayer_local,
+            singleplayer_owner: std::sync::Mutex::new(None),
+            shutdown_notify: tokio::sync::Notify::new(),
         })
     }
 }
 
 struct OnlinePlayerGuard<'a> {
-    counter: &'a AtomicUsize,
-    world: &'a LiveWorld,
+    state: &'a SharedServerState,
     entity_id: i32,
     uuid: Uuid,
 }
 
 impl<'a> OnlinePlayerGuard<'a> {
-    fn acquire(counter: &'a AtomicUsize, world: &'a LiveWorld, player: ConnectedPlayer) -> Self {
+    fn acquire(state: &'a SharedServerState, player: ConnectedPlayer) -> Self {
         let entity_id = player.entity_id;
         let uuid = player.uuid;
-        counter.fetch_add(1, Ordering::Relaxed);
-        world.add_player(player);
+        state.online_players.fetch_add(1, Ordering::Relaxed);
+        state.world.add_player(player);
         Self {
-            counter,
-            world,
+            state,
             entity_id,
             uuid,
         }
@@ -172,18 +196,21 @@ impl<'a> OnlinePlayerGuard<'a> {
 impl Drop for OnlinePlayerGuard<'_> {
     fn drop(&mut self) {
         use generated_packets::play::clientbound as s2c;
-        self.world.remove_player(self.entity_id);
-        self.counter.fetch_sub(1, Ordering::Relaxed);
-        self.world.broadcast_others(
+        self.state.world.remove_player(self.entity_id);
+        let prev = self.state.online_players.fetch_sub(1, Ordering::Relaxed);
+        self.state.world.broadcast_others(
             self.entity_id,
             s2c::REMOVE_ENTITIES,
             encode_remove_entities(&[self.entity_id]),
         );
-        self.world.broadcast_others(
+        self.state.world.broadcast_others(
             self.entity_id,
             s2c::PLAYER_INFO_REMOVE,
             encode_player_info_remove(&[self.uuid]),
         );
+        if self.state.singleplayer_local && prev == 1 {
+            self.state.shutdown_notify.notify_one();
+        }
     }
 }
 
@@ -907,7 +934,7 @@ async fn execute_command(
         "help" => {
             send_chat(
                 conn,
-                "Solara-Sky commands: /help, /rules, /guide, /recipes, /craft, /inv, /time, /list, /tps, /plugins, /seed, /gamemode, /tp, /setblock, /heal, /feed, /kill, /spawnmob, /give, /clear, /save",
+                "Solara-Sky commands: /help, /rules, /guide, /recipes, /craft, /inv, /time, /weather, /difficulty, /list, /tps, /plugins, /seed, /gamemode, /tp, /setblock, /heal, /feed, /kill, /spawnmob, /give, /clear, /save",
             )
             .await?;
         }
@@ -938,15 +965,37 @@ async fn execute_command(
             }
         }
         "kill" => {
-            if let Some(v) = state.world.mutate_player(entity_id, |p| {
+            let (target_eid, target_name) = match parts.get(1) {
+                None => (entity_id, sender_username.to_owned()),
+                Some(&"@s") => (entity_id, sender_username.to_owned()),
+                Some(&name) if name.eq_ignore_ascii_case(sender_username) => {
+                    (entity_id, sender_username.to_owned())
+                }
+                Some(&name) => {
+                    if !is_op {
+                        send_chat(conn, "You do not have operator permission.").await?;
+                        return Ok(());
+                    }
+                    let Some(found) = state.world.find_player_by_name(name) else {
+                        send_chat(conn, &format!("Player '{name}' is not online.")).await?;
+                        return Ok(());
+                    };
+                    (found.0, found.1)
+                }
+            };
+            if let Some(v) = state.world.mutate_player(target_eid, |p| {
                 p.vitals.health = 0.0;
                 p.vitals
             }) {
-                conn.send_packet(s2c::SET_HEALTH, &encode_set_health(0.0, v.food, 0.0))
-                    .await?;
+                let pkt = encode_set_health(0.0, v.food, 0.0);
+                if target_eid == entity_id {
+                    conn.send_packet(s2c::SET_HEALTH, &pkt).await?;
+                } else {
+                    state.world.send_to_player(target_eid, s2c::SET_HEALTH, pkt);
+                }
                 state.world.broadcast_all(
                     s2c::SYSTEM_CHAT,
-                    encode_system_chat(&format!("{sender_username} fell out of the world"), false),
+                    encode_system_chat(&format!("{target_name} fell out of the world"), false),
                 );
             }
         }
@@ -991,25 +1040,57 @@ async fn execute_command(
             .await?;
         }
         "give" => {
-            let Some(&item_name) = parts.get(1) else {
-                send_chat(conn, "Usage: /give <item> [count]").await?;
+            let Some(&first) = parts.get(1) else {
+                send_chat(conn, "Usage: /give [player] <item> [count]").await?;
                 return Ok(());
             };
+            let (target_eid, target_name, item_name, count_idx) =
+                if ItemStack::from_key(first, 1).is_some() {
+                    (entity_id, sender_username.to_owned(), first, 2)
+                } else if let Some(&item_arg) = parts.get(2) {
+                    if first == "@s" || first.eq_ignore_ascii_case(sender_username) {
+                        (entity_id, sender_username.to_owned(), item_arg, 3)
+                    } else {
+                        if !is_op {
+                            send_chat(conn, "You do not have operator permission.").await?;
+                            return Ok(());
+                        }
+                        let Some(found) = state.world.find_player_by_name(first) else {
+                            send_chat(conn, &format!("Player '{first}' is not online.")).await?;
+                            return Ok(());
+                        };
+                        (found.0, found.1, item_arg, 3)
+                    }
+                } else {
+                    (entity_id, sender_username.to_owned(), first, 2)
+                };
             let count: u8 = parts
-                .get(2)
+                .get(count_idx)
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(1)
                 .clamp(1, 64);
             if let Some(stack) = ItemStack::from_key(item_name, count) {
-                if let Some(inv) = state.world.mutate_player(entity_id, |p| {
+                if let Some(inv) = state.world.mutate_player(target_eid, |p| {
                     let _ = p.inventory.insert(stack);
                     p.inventory.clone()
                 }) {
-                    sync_player_inventory(conn, &inv).await?;
+                    if target_eid == entity_id {
+                        sync_player_inventory(conn, &inv).await?;
+                    } else {
+                        for (slot_idx, st) in inv.main.iter().enumerate() {
+                            state.world.send_to_player(
+                                target_eid,
+                                s2c::SET_PLAYER_INVENTORY,
+                                encode_set_player_inventory_slot_damaged(
+                                    slot_idx, st.item_id, st.count, st.damage,
+                                ),
+                            );
+                        }
+                    }
                 }
                 send_chat(
                     conn,
-                    &format!("Gave {count}x {item_name} to {sender_username}."),
+                    &format!("Gave {count}x {item_name} to {target_name}."),
                 )
                 .await?;
             } else {
@@ -1264,7 +1345,35 @@ async fn execute_command(
             send_chat(conn, &format!("Plugins ({}): {summary}", metas.len())).await?;
         }
         "seed" => {
-            send_chat(conn, &format!("Seed: [{WORLD_SEED}]")).await?;
+            send_chat(conn, &format!("Seed: [{}]", state.world.seed() as i64)).await?;
+        }
+        "difficulty" => {
+            if let Some(&arg) = parts.get(1) {
+                if !is_op {
+                    send_chat(conn, "You do not have operator permission.").await?;
+                    return Ok(());
+                }
+                let Some(diff) = Difficulty::parse(arg) else {
+                    send_chat(conn, "Usage: /difficulty <peaceful|easy|normal|hard>").await?;
+                    return Ok(());
+                };
+                state.world.set_difficulty(diff);
+                state.world.broadcast_all(
+                    s2c::CHANGE_DIFFICULTY,
+                    encode_change_difficulty(diff, false),
+                );
+                send_chat(
+                    conn,
+                    &format!("The difficulty has been set to {}.", diff.as_str()),
+                )
+                .await?;
+            } else {
+                send_chat(
+                    conn,
+                    &format!("The difficulty is {}.", state.world.difficulty().as_str()),
+                )
+                .await?;
+            }
         }
         "list" => {
             let names = state.world.online_usernames();
@@ -1394,32 +1503,59 @@ async fn execute_command(
             let Some(&arg) = parts.get(1) else {
                 send_chat(
                     conn,
-                    "Usage: /gamemode <survival|creative|adventure|spectator>",
+                    "Usage: /gamemode <survival|creative|adventure|spectator> [player]",
                 )
                 .await?;
                 return Ok(());
             };
-            let new_mode = GameMode::from_name(arg);
-            *game_mode = new_mode;
-            state.world.update_player_gamemode(entity_id, new_mode);
-            conn.send_packet(
-                s2c::GAME_EVENT,
-                &encode_game_event(GAME_EVENT_CHANGE_GAME_MODE, (new_mode as u8) as f32),
-            )
-            .await?;
-            send_chat(conn, &format!("Set game mode to {new_mode:?}.")).await?;
+            let Some(new_mode) = GameMode::parse(arg) else {
+                send_chat(
+                    conn,
+                    "Usage: /gamemode <survival|creative|adventure|spectator> [player]",
+                )
+                .await?;
+                return Ok(());
+            };
+            let (target_eid, target_name) = match parts.get(2) {
+                None => (entity_id, sender_username.to_owned()),
+                Some(&"@s") => (entity_id, sender_username.to_owned()),
+                Some(&name) if name.eq_ignore_ascii_case(sender_username) => {
+                    (entity_id, sender_username.to_owned())
+                }
+                Some(&name) => {
+                    if !is_op {
+                        send_chat(conn, "You do not have operator permission.").await?;
+                        return Ok(());
+                    }
+                    let Some(found) = state.world.find_player_by_name(name) else {
+                        send_chat(conn, &format!("Player '{name}' is not online.")).await?;
+                        return Ok(());
+                    };
+                    (found.0, found.1)
+                }
+            };
+            state.world.update_player_gamemode(target_eid, new_mode);
+            let pkt = encode_game_event(GAME_EVENT_CHANGE_GAME_MODE, (new_mode as u8) as f32);
+            if target_eid == entity_id {
+                *game_mode = new_mode;
+                conn.send_packet(s2c::GAME_EVENT, &pkt).await?;
+                send_chat(conn, &format!("Set game mode to {new_mode:?}.")).await?;
+            } else {
+                state.world.send_to_player(target_eid, s2c::GAME_EVENT, pkt);
+                send_chat(
+                    conn,
+                    &format!("Set {target_name}'s game mode to {new_mode:?}."),
+                )
+                .await?;
+            }
         }
         "tp" => {
-            if parts.len() < 4 {
-                send_chat(conn, "Usage: /tp <x> <y> <z>").await?;
-                return Ok(());
-            }
-            if let (Ok(x), Ok(y), Ok(z)) = (
-                parts[1].parse::<f64>(),
-                parts[2].parse::<f64>(),
-                parts[3].parse::<f64>(),
-            ) {
-                *player_pos = [x, y, z];
+            if parts.len() == 2 {
+                let Some(dest) = state.world.find_player_by_name(parts[1]) else {
+                    send_chat(conn, &format!("Player '{}' is not online.", parts[1])).await?;
+                    return Ok(());
+                };
+                *player_pos = dest.2;
                 state
                     .world
                     .update_player_transform(entity_id, *player_pos, 0.0, 0.0);
@@ -1434,9 +1570,119 @@ async fn execute_command(
                     s2c::TELEPORT_ENTITY,
                     encode_teleport_entity(entity_id, *player_pos, 0.0, 0.0, false),
                 );
-                send_chat(conn, &format!("Teleported to ({x:.1}, {y:.1}, {z:.1}).")).await?;
+                send_chat(conn, &format!("Teleported to {}.", dest.1)).await?;
+            } else if parts.len() == 3 {
+                if !is_op && !parts[1].eq_ignore_ascii_case(sender_username) && parts[1] != "@s" {
+                    send_chat(conn, "You do not have operator permission.").await?;
+                    return Ok(());
+                }
+                let (src_eid, src_name) = if parts[1] == "@s"
+                    || parts[1].eq_ignore_ascii_case(sender_username)
+                {
+                    (entity_id, sender_username.to_owned())
+                } else if let Some(found) = state.world.find_player_by_name(parts[1]) {
+                    (found.0, found.1)
+                } else {
+                    send_chat(conn, &format!("Player '{}' is not online.", parts[1])).await?;
+                    return Ok(());
+                };
+                let Some(dest) = state.world.find_player_by_name(parts[2]) else {
+                    send_chat(conn, &format!("Player '{}' is not online.", parts[2])).await?;
+                    return Ok(());
+                };
+                state
+                    .world
+                    .update_player_transform(src_eid, dest.2, 0.0, 0.0);
+                *next_tp_id += 1;
+                let pos_pkt = encode_player_position(*next_tp_id, dest.2, 0.0, 0.0);
+                if src_eid == entity_id {
+                    *player_pos = dest.2;
+                    conn.send_packet(s2c::PLAYER_POSITION, &pos_pkt).await?;
+                } else {
+                    state
+                        .world
+                        .send_to_player(src_eid, s2c::PLAYER_POSITION, pos_pkt);
+                }
+                state.world.broadcast_others(
+                    src_eid,
+                    s2c::TELEPORT_ENTITY,
+                    encode_teleport_entity(src_eid, dest.2, 0.0, 0.0, false),
+                );
+                send_chat(conn, &format!("Teleported {src_name} to {}.", dest.1)).await?;
+            } else if parts.len() == 4 {
+                if let (Ok(x), Ok(y), Ok(z)) = (
+                    parts[1].parse::<f64>(),
+                    parts[2].parse::<f64>(),
+                    parts[3].parse::<f64>(),
+                ) {
+                    *player_pos = [x, y, z];
+                    state
+                        .world
+                        .update_player_transform(entity_id, *player_pos, 0.0, 0.0);
+                    *next_tp_id += 1;
+                    conn.send_packet(
+                        s2c::PLAYER_POSITION,
+                        &encode_player_position(*next_tp_id, *player_pos, 0.0, 0.0),
+                    )
+                    .await?;
+                    state.world.broadcast_others(
+                        entity_id,
+                        s2c::TELEPORT_ENTITY,
+                        encode_teleport_entity(entity_id, *player_pos, 0.0, 0.0, false),
+                    );
+                    send_chat(conn, &format!("Teleported to ({x:.1}, {y:.1}, {z:.1}).")).await?;
+                } else {
+                    send_chat(conn, "Invalid coordinates for /tp.").await?;
+                }
+            } else if parts.len() >= 5 {
+                if !is_op && !parts[1].eq_ignore_ascii_case(sender_username) && parts[1] != "@s" {
+                    send_chat(conn, "You do not have operator permission.").await?;
+                    return Ok(());
+                }
+                let (src_eid, src_name) = if parts[1] == "@s"
+                    || parts[1].eq_ignore_ascii_case(sender_username)
+                {
+                    (entity_id, sender_username.to_owned())
+                } else if let Some(found) = state.world.find_player_by_name(parts[1]) {
+                    (found.0, found.1)
+                } else {
+                    send_chat(conn, &format!("Player '{}' is not online.", parts[1])).await?;
+                    return Ok(());
+                };
+                if let (Ok(x), Ok(y), Ok(z)) = (
+                    parts[2].parse::<f64>(),
+                    parts[3].parse::<f64>(),
+                    parts[4].parse::<f64>(),
+                ) {
+                    let dest_pos = [x, y, z];
+                    state
+                        .world
+                        .update_player_transform(src_eid, dest_pos, 0.0, 0.0);
+                    *next_tp_id += 1;
+                    let pos_pkt = encode_player_position(*next_tp_id, dest_pos, 0.0, 0.0);
+                    if src_eid == entity_id {
+                        *player_pos = dest_pos;
+                        conn.send_packet(s2c::PLAYER_POSITION, &pos_pkt).await?;
+                    } else {
+                        state
+                            .world
+                            .send_to_player(src_eid, s2c::PLAYER_POSITION, pos_pkt);
+                    }
+                    state.world.broadcast_others(
+                        src_eid,
+                        s2c::TELEPORT_ENTITY,
+                        encode_teleport_entity(src_eid, dest_pos, 0.0, 0.0, false),
+                    );
+                    send_chat(
+                        conn,
+                        &format!("Teleported {src_name} to ({x:.1}, {y:.1}, {z:.1})."),
+                    )
+                    .await?;
+                } else {
+                    send_chat(conn, "Invalid coordinates for /tp.").await?;
+                }
             } else {
-                send_chat(conn, "Invalid coordinates for /tp.").await?;
+                send_chat(conn, "Usage: /tp [player] <x y z | target>").await?;
             }
         }
         "setblock" => {
@@ -1529,8 +1775,21 @@ async fn handle_play(
         bed_spawn: None,
         step_distance: 0.0,
     };
-    let _online_guard =
-        OnlinePlayerGuard::acquire(&state.online_players, &state.world, self_player);
+    if state.singleplayer_local {
+        let mut owner_guard = state
+            .singleplayer_owner
+            .lock()
+            .expect("singleplayer owner lock");
+        if owner_guard.is_none() {
+            *owner_guard = Some(username.clone());
+            if !state.acl.is_op(&username) {
+                let _ = state.acl.grant_op(&username, uuid);
+                info!(player = %username, "auto-opped singleplayer owner");
+            }
+        }
+    }
+
+    let _online_guard = OnlinePlayerGuard::acquire(state, self_player);
 
     let overworld_dim_id = generated_registries::SYNCHRONIZED_REGISTRIES
         .iter()
@@ -1553,7 +1812,7 @@ async fn handle_play(
         do_limited_crafting: false,
         dimension_type_id: overworld_dim_id,
         dimension_name: "minecraft:overworld".into(),
-        hashed_seed: WORLD_SEED as i64,
+        hashed_seed: state.world.seed() as i64,
         game_mode,
         is_debug: false,
         is_flat: false,
@@ -1563,6 +1822,11 @@ async fn handle_play(
         enforces_secure_chat: false,
     };
     conn.send_packet(s2c::LOGIN, &login_pkt.encode()).await?;
+    conn.send_packet(
+        s2c::CHANGE_DIFFICULTY,
+        &encode_change_difficulty(state.world.difficulty(), false),
+    )
+    .await?;
 
     conn.send_packet(
         s2c::GAME_EVENT,
@@ -2090,7 +2354,7 @@ async fn handle_play(
                                 &encode_respawn(
                                     overworld_dim_id,
                                     "minecraft:overworld",
-                                    WORLD_SEED as i64,
+                                    state.world.seed() as i64,
                                     game_mode,
                                     -56,
                                     0,

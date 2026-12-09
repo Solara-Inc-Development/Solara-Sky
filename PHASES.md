@@ -1,6 +1,6 @@
 # PHASES.md — Solara-Sky Development Phases (`Phase 0` – `Phase 45`)
 
-> **Overall Progress:** `16 / 46` Phases (`Phases 0–15` Complete; `Phases 16–45` Planned)  
+> **Overall Progress:** `18 / 46` Phases (`Phases 0–17` Complete; `Phases 18–45` Planned)  
 > **Structure:** `7` Stages (`Stage 0` – `Stage 6`) — **Playable-First**: Stage 1 delivers a fully playable survival game before later stages add more content.  
 > **Target:** Complete, optimized Vanilla Minecraft: Java Edition `26.3` (`777`) server
 
@@ -32,8 +32,8 @@
 | **Phase 14** | Full Block-State Placement (Stairs, Slabs, Fences, Walls, Doors, Trapdoors, Torches, Lanterns, Log Axis) | **Completed** (`e94c8e7`) |
 | **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | **Completed** (`fabb0ef`) |
 | **Phase 16** | Server Sound Event Dispatch (`SOUND` / `SOUND_ENTITY`) & Mojang Skin/Cape Profile Forwarding | **Completed** (`55750a9`) |
-| **Phase 17** | Singleplayer Loopback Mode (local launch by a client), World Seeds & Core Admin Commands (`/seed`, `/gamemode`, `/tp`, `/give`) | Planned (next, on approval) |
-| **Phase 18** | Enchanting Table, Anvil, Grindstone, Core Enchantments, Crops, Bone Meal, Animal Breeding & Shears | Planned |
+| **Phase 17** | Singleplayer Loopback Mode (local launch by a client), World Seeds & Core Admin Commands (`/seed`, `/gamemode`, `/tp`, `/give`, `/kill`, `/difficulty`) | **Completed** |
+| **Phase 18** | Enchanting Table, Anvil, Grindstone, Core Enchantments, Crops, Bone Meal, Animal Breeding & Shears | Planned (next, on approval) |
 
 ## Stage 2 — Beat-the-Game Progression: Nether, End, Bosses & Mobility (`Phases 19–25`)
 

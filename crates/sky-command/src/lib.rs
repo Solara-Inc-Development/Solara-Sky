@@ -299,6 +299,14 @@ pub static BUILTIN_COMMANDS: &[CommandSpec] = &[
         arg_hints: &["add", "remove"],
         completes_players: false,
     },
+    CommandSpec {
+        name: "difficulty",
+        aliases: &[],
+        usage: "/difficulty [peaceful|easy|normal|hard]",
+        requires_op: true,
+        arg_hints: &["peaceful", "easy", "normal", "hard"],
+        completes_players: false,
+    },
 ];
 
 /// Computes `(replace_start, replace_len, suggestions)` for MC `26.3` `ClientboundCommandSuggestionsPacket`.
@@ -374,5 +382,11 @@ mod tests {
         let (_, _, op_targets) =
             complete_command_input("/kick Sol", true, &["SolaraAlpha".into(), "Other".into()]);
         assert_eq!(op_targets, vec!["SolaraAlpha"]);
+
+        let (_, _, diff_cmds) = complete_command_input("/dif", true, &[]);
+        assert_eq!(diff_cmds, vec!["difficulty"]);
+
+        let (_, _, diff_args) = complete_command_input("/difficulty p", true, &[]);
+        assert_eq!(diff_args, vec!["peaceful"]);
     }
 }

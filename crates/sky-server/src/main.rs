@@ -59,6 +59,18 @@ struct Cli {
     /// Optional path to local Vanilla server.jar or extracted data/ directory for runtime recipes & loot tables
     #[arg(long)]
     vanilla_data: Option<PathBuf>,
+
+    /// Singleplayer loopback mode: bind strictly to 127.0.0.1:<port>, auto-op owner, and shut down cleanly on client exit
+    #[arg(long)]
+    singleplayer_local: Option<u16>,
+
+    /// Optional world folder path (defaults to <config_dir>/world)
+    #[arg(long)]
+    world: Option<PathBuf>,
+
+    /// Optional world seed override (overrides level-seed in server.properties)
+    #[arg(long)]
+    seed: Option<String>,
 }
 
 #[tokio::main]
@@ -80,6 +92,17 @@ async fn main() -> Result<()> {
     if let Some(port) = cli.port {
         props.server_port = port;
     }
+    let singleplayer_local = cli.singleplayer_local.is_some();
+    if let Some(sp_port) = cli.singleplayer_local {
+        props.server_ip = "127.0.0.1".into();
+        props.server_port = sp_port;
+    }
+    if let Some(seed_override) = cli.seed {
+        props.level_seed = seed_override;
+    }
+    let world_dir = cli
+        .world
+        .unwrap_or_else(|| cli.config_dir.join("world"));
     let sky_cfg = SkyConfig::load_or_create(&cli.config_dir.join("solara-sky.toml"))?;
 
     let candidate_data_path = cli
@@ -156,15 +179,23 @@ async fn main() -> Result<()> {
         Err(err) => warn!(error = %err, "failed to load Lua plugins directory"),
     }
 
-    let shared = Arc::new(SharedServerState::new(
+    let shared = Arc::new(SharedServerState::new_with_options(
         &cli.config_dir,
+        &world_dir,
         props,
         sky_cfg,
         plugins,
+        singleplayer_local,
     )?);
     let tick_handle = tick::spawn_region_tick_loop(Arc::clone(&shared));
 
-    info!(address = %bind_addr, "Solara-Sky is listening for Minecraft 26.3 connections");
+    info!(
+        address = %bind_addr,
+        singleplayer_local,
+        world_dir = %world_dir.display(),
+        seed = shared.world.seed() as i64,
+        "Solara-Sky is listening for Minecraft 26.3 connections"
+    );
 
     loop {
         tokio::select! {
@@ -180,6 +211,16 @@ async fn main() -> Result<()> {
                     }
                     Err(err) => warn!(error = %err, "TCP accept error"),
                 }
+            }
+            _ = shared.shutdown_notify.notified() => {
+                info!("singleplayer client disconnected; saving modified Anvil chunks and shutting down...");
+                tick_handle.abort();
+                match shared.world.save_dirty_chunks(false).await {
+                    Ok(saved) => info!(saved_chunks = saved, "Anvil world save complete"),
+                    Err(err) => warn!(error = %err, "failed to save dirty Anvil chunks on shutdown"),
+                }
+                shared.plugins.shutdown();
+                break;
             }
             _ = tokio::signal::ctrl_c() => {
                 info!("received shutdown signal, stopping region ticker and saving modified Anvil chunks...");

@@ -115,14 +115,72 @@ pub enum GameMode {
 }
 
 impl GameMode {
-    pub fn from_name(name: &str) -> Self {
+    pub fn parse(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
-            "creative" | "1" => Self::Creative,
-            "adventure" | "2" => Self::Adventure,
-            "spectator" | "3" => Self::Spectator,
-            _ => Self::Survival,
+            "survival" | "s" | "0" => Some(Self::Survival),
+            "creative" | "c" | "1" => Some(Self::Creative),
+            "adventure" | "a" | "2" => Some(Self::Adventure),
+            "spectator" | "sp" | "3" => Some(Self::Spectator),
+            _ => None,
         }
     }
+
+    pub fn from_name(name: &str) -> Self {
+        Self::parse(name).unwrap_or(Self::Survival)
+    }
+}
+
+/// Vanilla world difficulty levels (`ClientboundChangeDifficultyPacket` `0x0A`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Difficulty {
+    Peaceful = 0,
+    Easy = 1,
+    Normal = 2,
+    Hard = 3,
+}
+
+impl Difficulty {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "peaceful" | "p" | "0" => Some(Self::Peaceful),
+            "easy" | "e" | "1" => Some(Self::Easy),
+            "normal" | "n" | "2" => Some(Self::Normal),
+            "hard" | "h" | "3" => Some(Self::Hard),
+            _ => None,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Self {
+        Self::parse(name).unwrap_or(Self::Normal)
+    }
+
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Peaceful),
+            1 => Some(Self::Easy),
+            2 => Some(Self::Normal),
+            3 => Some(Self::Hard),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Peaceful => "Peaceful",
+            Self::Easy => "Easy",
+            Self::Normal => "Normal",
+            Self::Hard => "Hard",
+        }
+    }
+}
+
+/// Encodes `ClientboundChangeDifficultyPacket` (`0x0A`).
+pub fn encode_change_difficulty(difficulty: Difficulty, locked: bool) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(2);
+    w.write_u8(difficulty as u8);
+    w.write_bool(locked);
+    w.into_inner()
 }
 
 /// `ClientboundLoginPacket` (`minecraft:login`, Play state) verified against MC `26.3` bytecode.
@@ -364,5 +422,19 @@ mod tests {
         let bytes = encode_select_known_packs(&packs);
         let mut r = PacketReader::new(&bytes);
         assert_eq!(decode_select_known_packs(&mut r).expect("decode"), packs);
+    }
+
+    #[test]
+    fn difficulty_and_gamemode_parse_and_encode() {
+        assert_eq!(Difficulty::parse("peaceful"), Some(Difficulty::Peaceful));
+        assert_eq!(Difficulty::parse("HARD"), Some(Difficulty::Hard));
+        assert_eq!(Difficulty::parse("invalid"), None);
+        assert_eq!(GameMode::parse("c"), Some(GameMode::Creative));
+        assert_eq!(GameMode::parse("sp"), Some(GameMode::Spectator));
+        assert_eq!(GameMode::parse("unknown"), None);
+        assert_eq!(
+            encode_change_difficulty(Difficulty::Hard, true),
+            vec![3, 1]
+        );
     }
 }

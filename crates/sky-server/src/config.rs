@@ -4,6 +4,26 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+/// Default deterministic Overworld seed when `level-seed` is left empty.
+pub const DEFAULT_WORLD_SEED: u64 = 0x501A_2A26_3000_0777;
+
+/// Parses a Vanilla `level-seed` string into a deterministic 64-bit world seed.
+pub fn parse_world_seed(raw: &str) -> u64 {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return DEFAULT_WORLD_SEED;
+    }
+    if let Ok(num) = trimmed.parse::<i64>() {
+        return num as u64;
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in trimmed.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
 /// Standard `server.properties` configuration compatible with Vanilla & Paper servers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerProperties {
@@ -18,6 +38,7 @@ pub struct ServerProperties {
     pub network_compression_threshold: i32,
     pub gamemode: String,
     pub difficulty: String,
+    pub level_seed: String,
 }
 
 impl Default for ServerProperties {
@@ -34,6 +55,7 @@ impl Default for ServerProperties {
             network_compression_threshold: 256,
             gamemode: "survival".into(),
             difficulty: "normal".into(),
+            level_seed: String::new(),
         }
     }
 }
@@ -101,6 +123,9 @@ impl ServerProperties {
         if let Some(&v) = map.get("difficulty") {
             p.difficulty = v.to_owned();
         }
+        if let Some(&v) = map.get("level-seed") {
+            p.level_seed = v.to_owned();
+        }
         p
     }
 
@@ -117,7 +142,8 @@ impl ServerProperties {
              simulation-distance={}\n\
              network-compression-threshold={}\n\
              gamemode={}\n\
-             difficulty={}\n",
+             difficulty={}\n\
+             level-seed={}\n",
             self.server_ip,
             self.server_port,
             self.motd,
@@ -128,7 +154,8 @@ impl ServerProperties {
             self.simulation_distance,
             self.network_compression_threshold,
             self.gamemode,
-            self.difficulty
+            self.difficulty,
+            self.level_seed
         )
     }
 }
@@ -290,5 +317,23 @@ mod tests {
         assert_eq!(sky.performance.target_tps, 20);
         assert_eq!(sky.performance.region_shift_chunks, 4);
         assert_eq!(sky.performance.random_tick_speed, 3);
+    }
+
+    #[test]
+    fn parses_level_seed_and_hashes_deterministically() {
+        assert_eq!(parse_world_seed(""), DEFAULT_WORLD_SEED);
+        assert_eq!(parse_world_seed("  "), DEFAULT_WORLD_SEED);
+        assert_eq!(parse_world_seed("123456789"), 123456789);
+        assert_eq!(parse_world_seed("-42"), (-42_i64) as u64);
+        assert_eq!(
+            parse_world_seed("wilderness"),
+            parse_world_seed("wilderness")
+        );
+        assert_ne!(parse_world_seed("wilderness"), parse_world_seed("solara"));
+
+        let props = ServerProperties::parse("level-seed=wilderness\ndifficulty=hard\n");
+        assert_eq!(props.level_seed, "wilderness");
+        assert_eq!(props.difficulty, "hard");
+        assert!(props.to_properties_string().contains("level-seed=wilderness"));
     }
 }

@@ -6,7 +6,7 @@ use sky_effects::PlayerEffects;
 use sky_entity::{MobKind, PlayerVitals, WorldItemDrop, WorldMob, compute_melee_knockback};
 use sky_inventory::{ClickMode, ItemStack, MenuKind, PlayerInventory, WindowSlotView};
 use sky_projectile::WorldArrow;
-use sky_protocol::config_play::GameMode;
+use sky_protocol::config_play::{Difficulty, GameMode};
 use sky_protocol::packets::ProfileProperty;
 use sky_world::anvil::{AnvilRegion, region_coords, region_file_path};
 use sky_world::fluids::{
@@ -19,7 +19,7 @@ use sky_world::{ChunkPos, WorldChunk, generated_blocks};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 use tracing::info;
@@ -153,6 +153,8 @@ pub struct WorldTickOutcome {
 /// survival player roster, world mobs, 3D arrows, floating item drops, Overworld clock, and Anvil persistence.
 pub struct LiveWorld {
     region_dir: PathBuf,
+    seed: u64,
+    difficulty: AtomicU8,
     generator: TerrainGenerator,
     chunks: RwLock<HashMap<ChunkPos, WorldChunk>>,
     chunk_packet_cache: RwLock<HashMap<ChunkPos, Bytes>>,
@@ -172,10 +174,19 @@ pub struct LiveWorld {
 
 impl LiveWorld {
     pub fn load_or_generate(region_dir: PathBuf, spawn_radius: i32) -> Result<Self> {
+        Self::load_or_generate_with_config(region_dir, spawn_radius, WORLD_SEED, Difficulty::Normal)
+    }
+
+    pub fn load_or_generate_with_config(
+        region_dir: PathBuf,
+        spawn_radius: i32,
+        seed: u64,
+        difficulty: Difficulty,
+    ) -> Result<Self> {
         std::fs::create_dir_all(&region_dir)
             .with_context(|| format!("create region dir {}", region_dir.display()))?;
 
-        let generator = TerrainGenerator::new(WORLD_SEED);
+        let generator = TerrainGenerator::new(seed);
         let mut region_cache: HashMap<(i32, i32), AnvilRegion> = HashMap::new();
         let mut disk_chunks: Vec<WorldChunk> = Vec::new();
         let mut missing_coords: Vec<ChunkPos> = Vec::new();
@@ -252,6 +263,8 @@ impl LiveWorld {
         let (broadcast_tx, _) = broadcast::channel(2048);
         Ok(Self {
             region_dir,
+            seed,
+            difficulty: AtomicU8::new(difficulty as u8),
             generator,
             chunks: RwLock::new(chunks),
             chunk_packet_cache: RwLock::new(packet_cache),
@@ -272,6 +285,40 @@ impl LiveWorld {
 
     pub fn subscribe(&self) -> broadcast::Receiver<BroadcastEvent> {
         self.broadcast_tx.subscribe()
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    pub fn difficulty(&self) -> Difficulty {
+        Difficulty::from_u8(self.difficulty.load(Ordering::Relaxed)).unwrap_or(Difficulty::Normal)
+    }
+
+    pub fn set_difficulty(&self, difficulty: Difficulty) {
+        self.difficulty.store(difficulty as u8, Ordering::Relaxed);
+    }
+
+    pub fn find_player_by_name(&self, username: &str) -> Option<(i32, String, [f64; 3], GameMode)> {
+        let lower = username.to_ascii_lowercase();
+        let guard = self.players.read().expect("players read lock");
+        guard
+            .values()
+            .find(|p| p.username.to_ascii_lowercase() == lower)
+            .map(|p| (p.entity_id, p.username.clone(), p.position, p.game_mode))
+    }
+
+    pub fn send_to_player(
+        &self,
+        target_entity_id: i32,
+        packet_id: i32,
+        payload: impl Into<Bytes>,
+    ) {
+        let _ = self.broadcast_tx.send(BroadcastEvent::DirectPlayer {
+            target_entity_id,
+            packet_id,
+            payload: payload.into(),
+        });
     }
 
     pub fn broadcast_all(&self, packet_id: i32, payload: impl Into<Bytes>) {
@@ -1375,8 +1422,10 @@ impl LiveWorld {
 
         // Apply hostile mob melee strikes, active status potion effects & natural survival regeneration
         {
+            let diff = self.difficulty();
             let mut pguard = self.players.write().expect("players lock");
-            for (pid, mpos, dmg) in pending_hostile_strikes {
+            if diff != Difficulty::Peaceful {
+                for (pid, mpos, dmg) in pending_hostile_strikes {
                 if let Some(victim) = pguard.get_mut(&pid) {
                     let shield_mult = if victim.inventory.held_stack().item_id
                         == sky_data::generated_items::id::SHIELD
@@ -1402,6 +1451,7 @@ impl LiveWorld {
                         out.zombie_hits.push((victim.clone(), hurt_yaw));
                     }
                 }
+            }
             }
             for p in pguard.values_mut() {
                 if let Some(mining) = &mut p.active_mining {

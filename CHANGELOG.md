@@ -4,6 +4,14 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
+## [Phase 17 — Singleplayer Loopback (`--singleplayer-local`), World Seeds & Admin Commands] — 2026-12-09
+### Added
+- Added `--singleplayer-local <port>` (strict `127.0.0.1` loopback bind, automatic first-player owner op grant, and graceful Anvil world save + shutdown when the local client disconnects), `--world <path>` world directory override, and `--seed <seed>` CLI override in `crates/sky-server/src/{main.rs,net.rs}`.
+- Added `level-seed` support in `ServerProperties` (`parse_world_seed` supporting empty default, signed 64-bit integer seeds, and deterministic FNV-1a string hashing) and wired `LiveWorld::load_or_generate_with_config` so `PlayLoginS2c`, `RespawnS2c`, and `/seed` report the active world seed.
+- Added `Difficulty` enum and `encode_change_difficulty` (`0x0A`) in `crates/sky-protocol/src/config_play.rs`, `difficulty` command spec in `crates/sky-command/src/lib.rs`, Peaceful-mode hostile mob strike suppression in `world_state.rs`, and full `/difficulty [peaceful|easy|normal|hard]`, `/seed`, `/gamemode <mode> [player]`, `/tp [player] <x y z | target>`, `/give [player] <item> [count]`, and `/kill [player]` support in `crates/sky-server/src/net.rs`.
+
+---
+
 ## [Phase 16 — Server Sound Dispatch (`SOUND`/`SOUND_ENTITY`) & Profile Texture Forwarding] — 2026-12-07 (`b0b938b`..`55750a9`)
 ### Added
 - Added `SoundSource` enum (`0..=10`: `Master`, `Music`, `Records`, `Weather`, `Blocks`, `Hostile`, `Neutral`, `Players`, `Ambient`, `Voice`, `Ui`) and bytecode-verified `encode_sound_entity` (`0x76`: `Holder<SoundEvent>` `registry_id + 1`, `SoundSource`, `entity_id`, `volume`, `pitch`, `seed`) alongside `encode_sound_effect` (`0x77`) and `textures` `ProfileProperty` round-trip tests in `crates/sky-protocol/src/{survival.rs,entities.rs}`.

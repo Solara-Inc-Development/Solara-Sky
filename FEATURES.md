@@ -1,11 +1,11 @@
 # FEATURES.md — Solara-Sky Feature Matrix
 
 > **Target Minecraft Version:** Java Edition **`26.3`** (*Wilderness Bound*, Protocol **`777`**)  
-> **Current Baseline:** `Phase 16 Complete`
+> **Current Baseline:** `Phase 17 Complete`
 
 ---
 
-## 1. Implemented & Verified Features (`Phases 0–16`)
+## 1. Implemented & Verified Features (`Phases 0–17`)
 
 ### Networking, Auth & Proxy Support
 - [x] Server List Ping (`Status` JSON + latency `Ping`/`Pong` + plugin MOTD hook)
@@ -40,6 +40,7 @@
 - [x] **Phase 14 Full Block-State Placement & Neighbor Connections:** Generated `117` alphabetical mixed-radix `PROPERTY_SCHEMAS` across all `1,286` blocks (`35,723` states) + `/setblock <x> <y> <z> block[prop=val,...]`; server-side `resolve_block_placement` for Stairs (`facing`, `half`, `straight`/`inner_*`/`outer_*` corner snapping), Slabs (`bottom`/`top`/`double` merging + `2x` drops), Fences/Walls/Glass Panes & Iron Bars dynamic neighbor connections, 2-block Doors (`hinge` + paired toggle/break), 2-block Beds (paired place/break + sleep), Trapdoors & Fence Gates, standing & `wall_torch`es (`14` light), hanging/standing Lanterns (`15` light), Log/Pillar `axis` (`x`/`y`/`z`), `waterlogged=true` placement in water, and paired `54`-slot Double Chests (`MenuKind::DoubleChest`)
 - [x] **Phase 15 Fluids, Buckets, Drowning & Fire/Lava Damage:** Deduplicated `FluidTickQueue` driving cellular Water (`5`-tick) and Lava (`30`-tick) flow (`0..7` + falling `8`) with 4-block shortest-path `slope_distance` lookahead, infinite water source formation, lava+water -> `cobblestone`/`stone`/`obsidian` generation, fragile block wash-away, fire spread & rain extinguishment, `bucket`/`water_bucket`/`lava_bucket`/`flint_and_steel` in `USE_ITEM_ON` & `USE_ITEM` (plus `waterlogged` fill/empty & water retention on break), emissive `lava`/`fire` (`15`) & `soul_fire` (`10`) block light, underwater `air_supply` (`300` ticks) + armorless drowning, lava/fire burning & water extinguishment synced via `SET_ENTITY_DATA` (`0x65`)
 - [x] **Phase 16 Server Sound Dispatch & Skin Profile Forwarding:** Bytecode-verified MC `26.3` `SoundSource` (`0..=10`), `s2c::SOUND` (`0x77`), and `s2c::SOUND_ENTITY` (`0x76`) (`Holder<SoundEvent>` registry IDs from `sky_data::generated_sounds`) dispatched across material-grouped block breaks/places (`stone`, `grass`, `gravel`, `sand`, `snow`, `glass`, `wool`, `wood`, `metal`), `1.8`-block stride ground footsteps, melee/arrow/zombie/fall/fluid hurt sounds, food eating, Chest open, Wooden/Iron Door toggle, Bow shooting, and Bucket fill/empty, alongside Mojang `textures` profile property forwarding in `PLAYER_INFO_UPDATE` (`0x47`)
+- [x] **Phase 17 Singleplayer Loopback, World Seeds & Core Admin Commands:** `--singleplayer-local <port>` (`127.0.0.1` bind, owner auto-op, graceful Anvil save & shutdown on client exit), `--world <path>`, `--seed <seed>`, `level-seed` in `server.properties`, `Difficulty` (`CHANGE_DIFFICULTY` `0x0A` + Peaceful hostile mob suppression), and `/seed`, `/difficulty`, `/gamemode`, `/tp`, `/give`, `/kill` targeting support
 
 ### Server Administration & Plugins
 - [x] Folia-style regionized tick scheduler + `/tps` (`5s`/`1m` TPS & avg/`p95` MSPT profiler)
