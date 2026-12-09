@@ -951,8 +951,7 @@ async fn execute_command(
         }
         "kill" => {
             let (target_eid, target_name) = match parts.get(1) {
-                None => (entity_id, sender_username.to_owned()),
-                Some(&"@s") => (entity_id, sender_username.to_owned()),
+                None | Some(&"@s") => (entity_id, sender_username.to_owned()),
                 Some(&name) if name.eq_ignore_ascii_case(sender_username) => {
                     (entity_id, sender_username.to_owned())
                 }
@@ -1029,26 +1028,26 @@ async fn execute_command(
                 send_chat(conn, "Usage: /give [player] <item> [count]").await?;
                 return Ok(());
             };
-            let (target_eid, target_name, item_name, count_idx) =
-                if ItemStack::from_key(first, 1).is_some() {
-                    (entity_id, sender_username.to_owned(), first, 2)
-                } else if let Some(&item_arg) = parts.get(2) {
-                    if first == "@s" || first.eq_ignore_ascii_case(sender_username) {
-                        (entity_id, sender_username.to_owned(), item_arg, 3)
-                    } else {
-                        if !is_op {
-                            send_chat(conn, "You do not have operator permission.").await?;
-                            return Ok(());
-                        }
-                        let Some(found) = state.world.find_player_by_name(first) else {
-                            send_chat(conn, &format!("Player '{first}' is not online.")).await?;
-                            return Ok(());
-                        };
-                        (found.0, found.1, item_arg, 3)
-                    }
+            let (target_eid, target_name, item_name, count_idx) = if ItemStack::from_key(first, 1)
+                .is_none()
+                && let Some(&item_arg) = parts.get(2)
+            {
+                if first == "@s" || first.eq_ignore_ascii_case(sender_username) {
+                    (entity_id, sender_username.to_owned(), item_arg, 3)
                 } else {
-                    (entity_id, sender_username.to_owned(), first, 2)
-                };
+                    if !is_op {
+                        send_chat(conn, "You do not have operator permission.").await?;
+                        return Ok(());
+                    }
+                    let Some(found) = state.world.find_player_by_name(first) else {
+                        send_chat(conn, &format!("Player '{first}' is not online.")).await?;
+                        return Ok(());
+                    };
+                    (found.0, found.1, item_arg, 3)
+                }
+            } else {
+                (entity_id, sender_username.to_owned(), first, 2)
+            };
             let count: u8 = parts
                 .get(count_idx)
                 .and_then(|s| s.parse().ok())
@@ -1492,8 +1491,7 @@ async fn execute_command(
                 return Ok(());
             };
             let (target_eid, target_name) = match parts.get(2) {
-                None => (entity_id, sender_username.to_owned()),
-                Some(&"@s") => (entity_id, sender_username.to_owned()),
+                None | Some(&"@s") => (entity_id, sender_username.to_owned()),
                 Some(&name) if name.eq_ignore_ascii_case(sender_username) => {
                     (entity_id, sender_username.to_owned())
                 }
@@ -1547,9 +1545,8 @@ async fn execute_command(
                     send_chat(conn, "You do not have operator permission.").await?;
                     return Ok(());
                 }
-                let (src_eid, src_name) = if parts[1] == "@s"
-                    || parts[1].eq_ignore_ascii_case(sender_username)
-                {
+                let is_self = parts[1] == "@s" || parts[1].eq_ignore_ascii_case(sender_username);
+                let (src_eid, src_name) = if is_self {
                     (entity_id, sender_username.to_owned())
                 } else if let Some(found) = state.world.find_player_by_name(parts[1]) {
                     (found.0, found.1)
@@ -1606,9 +1603,8 @@ async fn execute_command(
                     send_chat(conn, "You do not have operator permission.").await?;
                     return Ok(());
                 }
-                let (src_eid, src_name) = if parts[1] == "@s"
-                    || parts[1].eq_ignore_ascii_case(sender_username)
-                {
+                let is_self = parts[1] == "@s" || parts[1].eq_ignore_ascii_case(sender_username);
+                let (src_eid, src_name) = if is_self {
                     (entity_id, sender_username.to_owned())
                 } else if let Some(found) = state.world.find_player_by_name(parts[1]) {
                     (found.0, found.1)
@@ -1636,11 +1632,8 @@ async fn execute_command(
                         s2c::TELEPORT_ENTITY,
                         encode_teleport_entity(src_eid, dest_pos, 0.0, 0.0, false),
                     );
-                    send_chat(
-                        conn,
-                        &format!("Teleported {src_name} to ({x:.1}, {y:.1}, {z:.1})."),
-                    )
-                    .await?;
+                    let msg = format!("Teleported {src_name} to ({x:.1}, {y:.1}, {z:.1}).");
+                    send_chat(conn, &msg).await?;
                 } else {
                     send_chat(conn, "Invalid coordinates for /tp.").await?;
                 }

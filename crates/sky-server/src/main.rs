@@ -215,7 +215,7 @@ async fn main() -> Result<()> {
                 tick_handle.abort();
                 match shared.world.save_dirty_chunks(false).await {
                     Ok(saved) => info!(saved_chunks = saved, "Anvil world save complete"),
-                    Err(err) => warn!(error = %err, "failed to save dirty Anvil chunks on shutdown"),
+                    Err(err) => warn!(error = %err, "failed to save dirty chunks on shutdown"),
                 }
                 shared.plugins.shutdown();
                 break;
@@ -225,7 +225,7 @@ async fn main() -> Result<()> {
                 tick_handle.abort();
                 match shared.world.save_dirty_chunks(false).await {
                     Ok(saved) => info!(saved_chunks = saved, "Anvil world save complete"),
-                    Err(err) => warn!(error = %err, "failed to save dirty Anvil chunks on shutdown"),
+                    Err(err) => warn!(error = %err, "failed to save dirty chunks on shutdown"),
                 }
                 shared.plugins.shutdown();
                 break;

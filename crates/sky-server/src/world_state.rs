@@ -302,12 +302,7 @@ impl LiveWorld {
             .map(|p| (p.entity_id, p.username.clone(), p.position, p.game_mode))
     }
 
-    pub fn send_to_player(
-        &self,
-        target_entity_id: i32,
-        packet_id: i32,
-        payload: impl Into<Bytes>,
-    ) {
+    pub fn send_to_player(&self, target_entity_id: i32, packet_id: i32, payload: impl Into<Bytes>) {
         let _ = self.broadcast_tx.send(BroadcastEvent::DirectPlayer {
             target_entity_id,
             packet_id,
