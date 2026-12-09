@@ -25,8 +25,6 @@ use tokio::sync::broadcast;
 use tracing::info;
 use uuid::Uuid;
 
-pub const WORLD_SEED: u64 = 0x501A_2A26_3000_0777;
-
 #[derive(Debug, Clone)]
 pub enum BroadcastEvent {
     Packet {
@@ -173,11 +171,7 @@ pub struct LiveWorld {
 }
 
 impl LiveWorld {
-    pub fn load_or_generate(region_dir: PathBuf, spawn_radius: i32) -> Result<Self> {
-        Self::load_or_generate_with_config(region_dir, spawn_radius, WORLD_SEED, Difficulty::Normal)
-    }
-
-    pub fn load_or_generate_with_config(
+    pub fn load_or_generate(
         region_dir: PathBuf,
         spawn_radius: i32,
         seed: u64,
@@ -1426,32 +1420,34 @@ impl LiveWorld {
             let mut pguard = self.players.write().expect("players lock");
             if diff != Difficulty::Peaceful {
                 for (pid, mpos, dmg) in pending_hostile_strikes {
-                if let Some(victim) = pguard.get_mut(&pid) {
-                    let shield_mult = if victim.inventory.held_stack().item_id
-                        == sky_data::generated_items::id::SHIELD
-                    {
-                        0.50
-                    } else {
-                        1.0
-                    };
-                    let eff_dmg = dmg * shield_mult * victim.effects.damage_resistance_multiplier();
-                    let armor_pts = victim.inventory.total_armor_points();
-                    if victim.vitals.apply_damage_with_armor(eff_dmg, armor_pts) > 0.0 {
-                        if shield_mult < 1.0
-                            && let Some((slot, st, _)) = victim.inventory.damage_held_item(1)
+                    if let Some(victim) = pguard.get_mut(&pid) {
+                        let shield_mult = if victim.inventory.held_stack().item_id
+                            == sky_data::generated_items::id::SHIELD
                         {
-                            out.slot_updates.push((victim.entity_id, slot, st));
+                            0.50
+                        } else {
+                            1.0
+                        };
+                        let eff_dmg =
+                            dmg * shield_mult * victim.effects.damage_resistance_multiplier();
+                        let armor_pts = victim.inventory.total_armor_points();
+                        if victim.vitals.apply_damage_with_armor(eff_dmg, armor_pts) > 0.0 {
+                            if shield_mult < 1.0
+                                && let Some((slot, st, _)) = victim.inventory.damage_held_item(1)
+                            {
+                                out.slot_updates.push((victim.entity_id, slot, st));
+                            }
+                            for (slot, st, _) in victim.inventory.damage_armor_pieces(1) {
+                                out.slot_updates.push((victim.entity_id, slot, st));
+                            }
+                            let (kb, hurt_yaw) =
+                                compute_melee_knockback(mpos, victim.position, 0.35);
+                            victim.position[0] += kb[0];
+                            victim.position[2] += kb[2];
+                            out.zombie_hits.push((victim.clone(), hurt_yaw));
                         }
-                        for (slot, st, _) in victim.inventory.damage_armor_pieces(1) {
-                            out.slot_updates.push((victim.entity_id, slot, st));
-                        }
-                        let (kb, hurt_yaw) = compute_melee_knockback(mpos, victim.position, 0.35);
-                        victim.position[0] += kb[0];
-                        victim.position[2] += kb[2];
-                        out.zombie_hits.push((victim.clone(), hurt_yaw));
                     }
                 }
-            }
             }
             for p in pguard.values_mut() {
                 if let Some(mining) = &mut p.active_mining {

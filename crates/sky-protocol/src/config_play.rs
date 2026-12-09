@@ -432,9 +432,6 @@ mod tests {
         assert_eq!(GameMode::parse("c"), Some(GameMode::Creative));
         assert_eq!(GameMode::parse("sp"), Some(GameMode::Spectator));
         assert_eq!(GameMode::parse("unknown"), None);
-        assert_eq!(
-            encode_change_difficulty(Difficulty::Hard, true),
-            vec![3, 1]
-        );
+        assert_eq!(encode_change_difficulty(Difficulty::Hard, true), vec![3, 1]);
     }
 }

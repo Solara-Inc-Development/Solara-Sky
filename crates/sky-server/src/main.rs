@@ -100,9 +100,7 @@ async fn main() -> Result<()> {
     if let Some(seed_override) = cli.seed {
         props.level_seed = seed_override;
     }
-    let world_dir = cli
-        .world
-        .unwrap_or_else(|| cli.config_dir.join("world"));
+    let world_dir = cli.world.unwrap_or_else(|| cli.config_dir.join("world"));
     let sky_cfg = SkyConfig::load_or_create(&cli.config_dir.join("solara-sky.toml"))?;
 
     let candidate_data_path = cli
@@ -179,7 +177,7 @@ async fn main() -> Result<()> {
         Err(err) => warn!(error = %err, "failed to load Lua plugins directory"),
     }
 
-    let shared = Arc::new(SharedServerState::new_with_options(
+    let shared = Arc::new(SharedServerState::new(
         &cli.config_dir,
         &world_dir,
         props,
