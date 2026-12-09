@@ -1072,7 +1072,11 @@ async fn execute_command(
                         }
                     }
                 }
-                send_chat(conn, &format!("Gave {count}x {item_name} to {target_name}.")).await?;
+                send_chat(
+                    conn,
+                    &format!("Gave {count}x {item_name} to {target_name}."),
+                )
+                .await?;
             } else {
                 send_chat(conn, &format!("Unknown item '{item_name}'.")).await?;
             }
@@ -1515,7 +1519,11 @@ async fn execute_command(
                 send_chat(conn, &format!("Set game mode to {new_mode:?}.")).await?;
             } else {
                 state.world.send_to_player(target_eid, s2c::GAME_EVENT, pkt);
-                send_chat(conn, &format!("Set {target_name}'s game mode to {new_mode:?}.")).await?;
+                send_chat(
+                    conn,
+                    &format!("Set {target_name}'s game mode to {new_mode:?}."),
+                )
+                .await?;
             }
         }
         "tp" => {
@@ -1558,14 +1566,18 @@ async fn execute_command(
                     send_chat(conn, &format!("Player '{}' is not online.", parts[2])).await?;
                     return Ok(());
                 };
-                state.world.update_player_transform(src_eid, dest.2, 0.0, 0.0);
+                state
+                    .world
+                    .update_player_transform(src_eid, dest.2, 0.0, 0.0);
                 *next_tp_id += 1;
                 let pos_pkt = encode_player_position(*next_tp_id, dest.2, 0.0, 0.0);
                 if src_eid == entity_id {
                     *player_pos = dest.2;
                     conn.send_packet(s2c::PLAYER_POSITION, &pos_pkt).await?;
                 } else {
-                    state.world.send_to_player(src_eid, s2c::PLAYER_POSITION, pos_pkt);
+                    state
+                        .world
+                        .send_to_player(src_eid, s2c::PLAYER_POSITION, pos_pkt);
                 }
                 state.world.broadcast_others(
                     src_eid,
@@ -1618,14 +1630,18 @@ async fn execute_command(
                     parts[4].parse::<f64>(),
                 ) {
                     let dest_pos = [x, y, z];
-                    state.world.update_player_transform(src_eid, dest_pos, 0.0, 0.0);
+                    state
+                        .world
+                        .update_player_transform(src_eid, dest_pos, 0.0, 0.0);
                     *next_tp_id += 1;
                     let pos_pkt = encode_player_position(*next_tp_id, dest_pos, 0.0, 0.0);
                     if src_eid == entity_id {
                         *player_pos = dest_pos;
                         conn.send_packet(s2c::PLAYER_POSITION, &pos_pkt).await?;
                     } else {
-                        state.world.send_to_player(src_eid, s2c::PLAYER_POSITION, pos_pkt);
+                        state
+                            .world
+                            .send_to_player(src_eid, s2c::PLAYER_POSITION, pos_pkt);
                     }
                     state.world.broadcast_others(
                         src_eid,
@@ -1732,11 +1748,14 @@ async fn handle_play(
         step_distance: 0.0,
     };
     if state.singleplayer_local {
-        let mut owner_guard = state.singleplayer_owner.lock().expect("singleplayer owner lock");
+        let mut owner_guard = state
+            .singleplayer_owner
+            .lock()
+            .expect("singleplayer owner lock");
         if owner_guard.is_none() {
-            *owner_guard = Some(username.clone());
-            if !state.acl.is_op(&username) {
-                let _ = state.acl.grant_op(&username, uuid);
+            *owner_guard = Some(username.to_owned());
+            if !state.acl.is_op(username) {
+                let _ = state.acl.grant_op(username, uuid);
                 info!(player = %username, "auto-opped singleplayer owner");
             }
         }

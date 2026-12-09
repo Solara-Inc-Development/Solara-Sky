@@ -325,12 +325,19 @@ mod tests {
         assert_eq!(parse_world_seed("  "), DEFAULT_WORLD_SEED);
         assert_eq!(parse_world_seed("123456789"), 123456789);
         assert_eq!(parse_world_seed("-42"), (-42_i64) as u64);
-        assert_eq!(parse_world_seed("wilderness"), parse_world_seed("wilderness"));
+        assert_eq!(
+            parse_world_seed("wilderness"),
+            parse_world_seed("wilderness")
+        );
         assert_ne!(parse_world_seed("wilderness"), parse_world_seed("solara"));
 
         let props = ServerProperties::parse("level-seed=wilderness\ndifficulty=hard\n");
         assert_eq!(props.level_seed, "wilderness");
         assert_eq!(props.difficulty, "hard");
-        assert!(props.to_properties_string().contains("level-seed=wilderness"));
+        assert!(
+            props
+                .to_properties_string()
+                .contains("level-seed=wilderness")
+        );
     }
 }
