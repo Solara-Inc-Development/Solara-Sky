@@ -7,14 +7,15 @@ use sky_block_entity::{
 use sky_data::generated_effects::id as effect_id;
 use sky_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use sky_entity::{
-    MobKind, PlayerVitals, WorldItemDrop, WorldMob, WorldXpOrb, compute_melee_knockback,
+    MobKind, PlayerVitals, VehicleKind, WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb,
+    compute_melee_knockback,
 };
 use sky_inventory::{
     ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
     compute_anvil_output, compute_enchant_offers, compute_grindstone_output, count_bookshelves,
     roll_enchantments_for_slot,
 };
-use sky_projectile::{WorldAreaEffectCloud, WorldArrow, WorldThrownPotion};
+use sky_projectile::{WorldAreaEffectCloud, WorldArrow, WorldFishingHook, WorldThrownPotion};
 use sky_protocol::config_play::{Difficulty, GameMode};
 use sky_protocol::packets::ProfileProperty;
 use sky_protocol::survival::WireItemStack;
@@ -144,6 +145,9 @@ pub struct ConnectedPlayer {
     pub bed_spawn: Option<[f64; 3]>,
     pub step_distance: f64,
     pub enchantment_seed: i32,
+    pub riding_entity_id: Option<i32>,
+    pub active_fishing_hook: Option<i32>,
+    pub mount_screen_eid: Option<i32>,
 }
 
 #[derive(Debug, Clone)]
@@ -196,6 +200,50 @@ pub enum MobInteractOutcome {
         sheared_opt: Option<bool>,
         updated_held: (usize, ItemStack),
     },
+    TamedEquine {
+        mob_id: i32,
+        kind: MobKind,
+        variant: i32,
+        tamed: bool,
+        has_chest: Option<bool>,
+        updated_held: Option<(usize, ItemStack)>,
+    },
+    EquippedMount {
+        mob_id: i32,
+        kind: MobKind,
+        variant: i32,
+        tamed: bool,
+        has_chest: Option<bool>,
+        saddle: bool,
+        armor_item: u32,
+        updated_held: (usize, ItemStack),
+    },
+    MountedEntity {
+        vehicle_id: i32,
+        passengers: Vec<i32>,
+        pos: [f64; 3],
+        yaw: f32,
+    },
+    OpenMountInventory {
+        mount_eid: i32,
+    },
+    LeashedMob {
+        mob_id: i32,
+        holder_eid: i32,
+        updated_held: Option<(usize, ItemStack)>,
+    },
+}
+
+pub type FishingLootCatch = (u32, u8, i32);
+pub type MountEquipmentUpdate = (i32, bool, u32);
+
+#[derive(Debug, Clone)]
+pub struct MountScreenSnapshot {
+    pub container_id: i32,
+    pub state_id: i32,
+    pub entity_id: i32,
+    pub columns: i32,
+    pub slots: Vec<ItemStack>,
 }
 
 #[derive(Debug, Clone)]
@@ -261,6 +309,12 @@ pub struct WorldTickOutcome {
     pub brewing_updates: Vec<BrewingSyncUpdate>,
     pub picked_up_items: Vec<(i32, i32, u8, PlayerInventory)>,
     pub despawned_items: Vec<i32>,
+    pub moved_vehicles: Vec<WorldVehicle>,
+    pub detector_updates: Vec<((i32, i32, i32), u32)>,
+    pub ejected_players: Vec<(i32, i32)>,
+    pub hook_meta_updates: Vec<(i32, Option<i32>, bool)>,
+    pub hook_moved: Vec<WorldFishingHook>,
+    pub unleashed_mobs: Vec<(i32, [f64; 3])>,
 }
 
 /// Thread-safe multi-core procedural Overworld chunk store, zero-copy `Bytes` packet cache,
@@ -275,14 +329,17 @@ pub struct LiveWorld {
     dirty_chunks: RwLock<HashSet<ChunkPos>>,
     players: RwLock<HashMap<i32, ConnectedPlayer>>,
     mobs: RwLock<HashMap<i32, WorldMob>>,
+    vehicles: RwLock<HashMap<i32, WorldVehicle>>,
     arrows: RwLock<HashMap<i32, WorldArrow>>,
     thrown_potions: RwLock<HashMap<i32, WorldThrownPotion>>,
     area_clouds: RwLock<HashMap<i32, WorldAreaEffectCloud>>,
+    fishing_hooks: RwLock<HashMap<i32, WorldFishingHook>>,
     item_drops: RwLock<HashMap<i32, WorldItemDrop>>,
     xp_orbs: RwLock<HashMap<i32, WorldXpOrb>>,
     chests: RwLock<HashMap<(i32, i32, i32), ChestBlockEntity>>,
     furnaces: RwLock<HashMap<(i32, i32, i32), FurnaceBlockEntity>>,
     brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
+    mount_chests: RwLock<HashMap<i32, [ItemStack; 15]>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
     raining: AtomicBool,
     game_time: AtomicI64,
@@ -357,6 +414,8 @@ impl LiveWorld {
             (6, MobKind::Skeleton, -20, 22),
             (7, MobKind::Spider, 26, -16),
             (8, MobKind::Creeper, -22, -18),
+            (9, MobKind::Horse, 10, 6),
+            (10, MobKind::Donkey, -10, 8),
         ];
         for (id, kind, wx, wz) in starter_spawns {
             let sy = (generator.surface_height(wx, wz) + 1) as f64;
@@ -385,14 +444,17 @@ impl LiveWorld {
             dirty_chunks: RwLock::new(HashSet::new()),
             players: RwLock::new(HashMap::new()),
             mobs: RwLock::new(initial_mobs),
+            vehicles: RwLock::new(HashMap::new()),
             arrows: RwLock::new(HashMap::new()),
             thrown_potions: RwLock::new(HashMap::new()),
             area_clouds: RwLock::new(HashMap::new()),
+            fishing_hooks: RwLock::new(HashMap::new()),
             item_drops: RwLock::new(HashMap::new()),
             xp_orbs: RwLock::new(HashMap::new()),
             chests: RwLock::new(HashMap::new()),
             furnaces: RwLock::new(HashMap::new()),
             brewing_stands: RwLock::new(HashMap::new()),
+            mount_chests: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
             raining: AtomicBool::new(false),
             game_time: AtomicI64::new(0),
@@ -971,6 +1033,642 @@ impl LiveWorld {
             .values()
             .cloned()
             .collect()
+    }
+
+    pub fn spawn_vehicle(
+        &self,
+        entity_id: i32,
+        kind: VehicleKind,
+        position: [f64; 3],
+        yaw_deg: f32,
+    ) -> WorldVehicle {
+        let v = WorldVehicle::new(entity_id, kind, position, yaw_deg);
+        self.vehicles
+            .write()
+            .expect("vehicles lock")
+            .insert(entity_id, v.clone());
+        v
+    }
+
+    pub fn snapshot_vehicles(&self) -> Vec<WorldVehicle> {
+        self.vehicles
+            .read()
+            .expect("vehicles lock")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub fn snapshot_fishing_hooks(&self) -> Vec<WorldFishingHook> {
+        self.fishing_hooks
+            .read()
+            .expect("fishing_hooks lock")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub fn spawn_fishing_hook(
+        &self,
+        entity_id: i32,
+        owner_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        lure_level: u8,
+    ) -> WorldFishingHook {
+        let bite_ticks = (60 - i32::from(lure_level.min(3)) * 12).max(15);
+        let hook = WorldFishingHook::from_cast(
+            entity_id,
+            owner_entity_id,
+            eye_pos,
+            yaw_deg,
+            pitch_deg,
+            bite_ticks,
+        );
+        self.fishing_hooks
+            .write()
+            .expect("fishing_hooks lock")
+            .insert(entity_id, hook.clone());
+        if let Some(p) = self
+            .players
+            .write()
+            .expect("players lock")
+            .get_mut(&owner_entity_id)
+        {
+            p.active_fishing_hook = Some(entity_id);
+        }
+        hook
+    }
+
+    /// Reels in a player's active fishing bobber, returning `(removed_hook, Option<(item_id, count, xp)>)`.
+    pub fn reel_fishing_hook(
+        &self,
+        owner_entity_id: i32,
+        rng_seed: u64,
+    ) -> Option<(WorldFishingHook, Option<FishingLootCatch>)> {
+        let hook_id = {
+            let mut pguard = self.players.write().expect("players lock");
+            pguard
+                .get_mut(&owner_entity_id)?
+                .active_fishing_hook
+                .take()?
+        };
+        let hook = self
+            .fishing_hooks
+            .write()
+            .expect("fishing_hooks lock")
+            .remove(&hook_id)?;
+        let loot = (hook.in_water && (hook.is_biting() || hook.ticks_alive >= 15))
+            .then(|| WorldFishingHook::roll_fishing_loot(rng_seed));
+        Some((hook, loot))
+    }
+
+    pub fn set_boat_paddles(
+        &self,
+        rider_entity_id: i32,
+        left: bool,
+        right: bool,
+    ) -> Option<(i32, bool, bool)> {
+        let vid = {
+            let pguard = self.players.read().expect("players lock");
+            pguard.get(&rider_entity_id)?.riding_entity_id?
+        };
+        let mut vguard = self.vehicles.write().expect("vehicles lock");
+        let v = vguard.get_mut(&vid)?;
+        if !v.kind.is_boat() {
+            return None;
+        }
+        v.paddle_left = left;
+        v.paddle_right = right;
+        Some((vid, left, right))
+    }
+
+    pub fn move_vehicle_by_rider(
+        &self,
+        rider_entity_id: i32,
+        pos: [f64; 3],
+        yaw_deg: f32,
+    ) -> Option<(i32, [f64; 3], f32)> {
+        let vid = {
+            let mut pguard = self.players.write().expect("players lock");
+            let p = pguard.get_mut(&rider_entity_id)?;
+            let vid = p.riding_entity_id?;
+            p.position = [pos[0], pos[1] + 0.35, pos[2]];
+            p.yaw_deg = yaw_deg;
+            vid
+        };
+        if let Some(v) = self.vehicles.write().expect("vehicles lock").get_mut(&vid) {
+            v.position = pos;
+            v.yaw_deg = yaw_deg;
+            return Some((vid, pos, yaw_deg));
+        }
+        if let Some(m) = self.mobs.write().expect("mobs lock").get_mut(&vid) {
+            m.position = pos;
+            m.yaw_deg = yaw_deg;
+            return Some((vid, pos, yaw_deg));
+        }
+        None
+    }
+
+    pub fn dismount_player(&self, player_id: i32) -> Option<(i32, Vec<i32>, [f64; 3])> {
+        let (vid, pos) = {
+            let mut pguard = self.players.write().expect("players lock");
+            let p = pguard.get_mut(&player_id)?;
+            let vid = p.riding_entity_id.take()?;
+            (vid, p.position)
+        };
+        if let Some(v) = self.vehicles.write().expect("vehicles lock").get_mut(&vid) {
+            v.remove_passenger(player_id);
+            return Some((vid, v.passengers.clone(), pos));
+        }
+        if let Some(m) = self.mobs.write().expect("mobs lock").get_mut(&vid) {
+            if m.rider_entity_id == Some(player_id) {
+                m.rider_entity_id = None;
+            }
+            let pass: Vec<i32> = m.rider_entity_id.into_iter().collect();
+            return Some((vid, pass, pos));
+        }
+        None
+    }
+
+    pub fn open_mount_screen(&self, player_id: i32, mount_eid: i32) -> Option<MountScreenSnapshot> {
+        let (kind, tamed, has_chest, saddle, armor) = {
+            let mguard = self.mobs.read().expect("mobs lock");
+            let mob = mguard.get(&mount_eid)?;
+            if !mob.kind.is_equine() || !mob.tamed {
+                return None;
+            }
+            (
+                mob.kind,
+                mob.tamed,
+                mob.has_chest,
+                mob.saddle_equipped,
+                mob.horse_armor_item,
+            )
+        };
+        let _ = (tamed, kind);
+        let cols = if has_chest { 5 } else { 0 };
+        let chest_slots = self
+            .mount_chests
+            .read()
+            .expect("mount_chests lock")
+            .get(&mount_eid)
+            .copied()
+            .unwrap_or([ItemStack::EMPTY; 15]);
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&player_id)?;
+        let cid = p.next_window_id;
+        p.next_window_id = if p.next_window_id >= 100 {
+            1
+        } else {
+            p.next_window_id + 1
+        };
+        p.container.container_id = cid;
+        p.container.state_id = 1;
+        p.container.block_pos = None;
+        p.mount_screen_eid = Some(mount_eid);
+
+        let mut slots = Vec::with_capacity(2 + cols as usize * 3 + 36);
+        slots.push(if saddle {
+            ItemStack::new(sky_data::generated_items::id::SADDLE, 1)
+        } else {
+            ItemStack::EMPTY
+        });
+        slots.push(if armor > 0 {
+            ItemStack::new(armor, 1)
+        } else {
+            ItemStack::EMPTY
+        });
+        if has_chest {
+            slots.extend_from_slice(&chest_slots);
+        }
+        slots.extend_from_slice(&p.inventory.main[9..36]);
+        slots.extend_from_slice(&p.inventory.main[..9]);
+        Some(MountScreenSnapshot {
+            container_id: cid,
+            state_id: 1,
+            entity_id: mount_eid,
+            columns: cols,
+            slots,
+        })
+    }
+
+    /// Executes `c2s::CONTAINER_CLICK` (`0x12`) inside an open Horse / Donkey / Mule inventory screen.
+    /// Slot 0 = Saddle (`SADDLE` only), Slot 1 = Body/Horse Armor (`Horse` armor items only),
+    /// Slots `2..2+cols*3` = Donkey/Mule chest (`15` slots when `has_chest`), followed by `27 + 9` player slots.
+    pub fn apply_mount_click(
+        &self,
+        player_id: i32,
+        container_id: i32,
+        slot_num: i16,
+        button_num: i8,
+        mode: ClickMode,
+    ) -> Option<(ContainerClickOutcome, Option<MountEquipmentUpdate>)> {
+        let mount_eid = {
+            let pguard = self.players.read().expect("players lock");
+            let p = pguard.get(&player_id)?;
+            if p.container.container_id != container_id {
+                return None;
+            }
+            p.mount_screen_eid?
+        };
+        let (kind, has_chest, old_saddle, old_armor) = {
+            let mguard = self.mobs.read().expect("mobs lock");
+            let mob = mguard.get(&mount_eid)?;
+            if !mob.kind.is_equine() || !mob.tamed {
+                return None;
+            }
+            (
+                mob.kind,
+                mob.has_chest,
+                mob.saddle_equipped,
+                mob.horse_armor_item,
+            )
+        };
+        let mut chest_slots = self
+            .mount_chests
+            .read()
+            .expect("mount_chests lock")
+            .get(&mount_eid)
+            .copied()
+            .unwrap_or([ItemStack::EMPTY; 15]);
+        let mut saddle_slot = if old_saddle {
+            ItemStack::new(sky_data::generated_items::id::SADDLE, 1)
+        } else {
+            ItemStack::EMPTY
+        };
+        let mut armor_slot = if old_armor > 0 {
+            ItemStack::new(old_armor, 1)
+        } else {
+            ItemStack::EMPTY
+        };
+
+        let chest_len = if has_chest { 15usize } else { 0usize };
+        let inv_start = 2 + chest_len;
+        let total_slots = inv_start + 36;
+
+        let is_valid_mount_item = |slot: usize, item: ItemStack| -> bool {
+            if item.is_empty() {
+                return true;
+            }
+            match slot {
+                0 => item.item_id == sky_data::generated_items::id::SADDLE,
+                1 => kind == MobKind::Horse && WorldMob::horse_armor_item_valid(item.item_id),
+                _ => true,
+            }
+        };
+
+        let mut drops = Vec::new();
+        let (new_state_id, carried, snapshot) = {
+            let mut pguard = self.players.write().expect("players lock");
+            let p = pguard.get_mut(&player_id)?;
+            if p.container.container_id != container_id || p.mount_screen_eid != Some(mount_eid) {
+                return None;
+            }
+            p.container.state_id = p.container.state_id.wrapping_add(1).max(1);
+            let new_state = p.container.state_id;
+
+            let read_slot = |idx: usize,
+                             p: &ConnectedPlayer,
+                             s: ItemStack,
+                             a: ItemStack,
+                             c: &[ItemStack; 15]|
+             -> ItemStack {
+                if idx == 0 {
+                    s
+                } else if idx == 1 {
+                    a
+                } else if idx < inv_start {
+                    c[idx - 2]
+                } else if idx < inv_start + 27 {
+                    p.inventory.main[idx - inv_start + 9]
+                } else if idx < total_slots {
+                    p.inventory.main[idx - inv_start - 27]
+                } else {
+                    ItemStack::EMPTY
+                }
+            };
+            let write_slot = |idx: usize,
+                              val: ItemStack,
+                              p: &mut ConnectedPlayer,
+                              s: &mut ItemStack,
+                              a: &mut ItemStack,
+                              c: &mut [ItemStack; 15]| {
+                if idx == 0 {
+                    *s = val;
+                } else if idx == 1 {
+                    *a = val;
+                } else if idx < inv_start {
+                    c[idx - 2] = val;
+                } else if idx < inv_start + 27 {
+                    p.inventory.main[idx - inv_start + 9] = val;
+                } else if idx < total_slots {
+                    p.inventory.main[idx - inv_start - 27] = val;
+                }
+            };
+
+            if slot_num == -999 {
+                if !p.container.carried.is_empty() && matches!(mode, ClickMode::Pickup) {
+                    if button_num == 0 {
+                        drops.push(p.container.carried);
+                        p.container.carried = ItemStack::EMPTY;
+                    } else if button_num == 1 {
+                        let mut one = p.container.carried;
+                        one.count = 1;
+                        drops.push(one);
+                        if p.container.carried.count <= 1 {
+                            p.container.carried = ItemStack::EMPTY;
+                        } else {
+                            p.container.carried.count -= 1;
+                        }
+                    }
+                }
+            } else if slot_num >= 0 && (slot_num as usize) < total_slots {
+                let sidx = slot_num as usize;
+                let existing = read_slot(sidx, p, saddle_slot, armor_slot, &chest_slots);
+                match mode {
+                    ClickMode::Pickup => {
+                        let max_slot_stack = if sidx < 2 { 1 } else { 64 };
+                        if p.container.carried.is_empty() {
+                            if !existing.is_empty() {
+                                if button_num == 0 {
+                                    p.container.carried = existing;
+                                    write_slot(
+                                        sidx,
+                                        ItemStack::EMPTY,
+                                        p,
+                                        &mut saddle_slot,
+                                        &mut armor_slot,
+                                        &mut chest_slots,
+                                    );
+                                } else if button_num == 1 {
+                                    let take = existing.count.div_ceil(2);
+                                    let mut taken = existing;
+                                    taken.count = take;
+                                    p.container.carried = taken;
+                                    let mut rem = existing;
+                                    rem.count -= take;
+                                    if rem.count == 0 {
+                                        rem = ItemStack::EMPTY;
+                                    }
+                                    write_slot(
+                                        sidx,
+                                        rem,
+                                        p,
+                                        &mut saddle_slot,
+                                        &mut armor_slot,
+                                        &mut chest_slots,
+                                    );
+                                }
+                            }
+                        } else if is_valid_mount_item(sidx, p.container.carried) {
+                            let place = if button_num == 1 {
+                                1
+                            } else {
+                                p.container.carried.count
+                            };
+                            if existing.is_empty() {
+                                let amt = place.min(max_slot_stack).min(p.container.carried.count);
+                                if amt > 0 {
+                                    let mut placed = p.container.carried;
+                                    placed.count = amt;
+                                    write_slot(
+                                        sidx,
+                                        placed,
+                                        p,
+                                        &mut saddle_slot,
+                                        &mut armor_slot,
+                                        &mut chest_slots,
+                                    );
+                                    if p.container.carried.count <= amt {
+                                        p.container.carried = ItemStack::EMPTY;
+                                    } else {
+                                        p.container.carried.count -= amt;
+                                    }
+                                }
+                            } else if existing.can_stack_with(&p.container.carried) && sidx >= 2 {
+                                let space = existing
+                                    .max_stack_size()
+                                    .saturating_sub(existing.count)
+                                    .min(place);
+                                if space > 0 {
+                                    let mut merged = existing;
+                                    merged.count += space;
+                                    write_slot(
+                                        sidx,
+                                        merged,
+                                        p,
+                                        &mut saddle_slot,
+                                        &mut armor_slot,
+                                        &mut chest_slots,
+                                    );
+                                    if p.container.carried.count <= space {
+                                        p.container.carried = ItemStack::EMPTY;
+                                    } else {
+                                        p.container.carried.count -= space;
+                                    }
+                                }
+                            } else if button_num == 0
+                                && (sidx >= 2 || p.container.carried.count == 1)
+                            {
+                                let prev = existing;
+                                write_slot(
+                                    sidx,
+                                    p.container.carried,
+                                    p,
+                                    &mut saddle_slot,
+                                    &mut armor_slot,
+                                    &mut chest_slots,
+                                );
+                                p.container.carried = prev;
+                            }
+                        }
+                    }
+                    ClickMode::QuickMove => {
+                        if !existing.is_empty() {
+                            if sidx < inv_start {
+                                let rem = p.inventory.insert(existing);
+                                write_slot(
+                                    sidx,
+                                    rem,
+                                    p,
+                                    &mut saddle_slot,
+                                    &mut armor_slot,
+                                    &mut chest_slots,
+                                );
+                            } else if existing.item_id == sky_data::generated_items::id::SADDLE
+                                && saddle_slot.is_empty()
+                            {
+                                saddle_slot = ItemStack::new(existing.item_id, 1);
+                                let mut rem = existing;
+                                rem.count -= 1;
+                                if rem.count == 0 {
+                                    rem = ItemStack::EMPTY;
+                                }
+                                write_slot(
+                                    sidx,
+                                    rem,
+                                    p,
+                                    &mut saddle_slot,
+                                    &mut armor_slot,
+                                    &mut chest_slots,
+                                );
+                            } else if kind == MobKind::Horse
+                                && WorldMob::horse_armor_item_valid(existing.item_id)
+                                && armor_slot.is_empty()
+                            {
+                                armor_slot = ItemStack::new(existing.item_id, 1);
+                                let mut rem = existing;
+                                rem.count -= 1;
+                                if rem.count == 0 {
+                                    rem = ItemStack::EMPTY;
+                                }
+                                write_slot(
+                                    sidx,
+                                    rem,
+                                    p,
+                                    &mut saddle_slot,
+                                    &mut armor_slot,
+                                    &mut chest_slots,
+                                );
+                            } else if has_chest {
+                                let mut rem = existing;
+                                for cslot in &mut chest_slots {
+                                    if cslot.is_empty() {
+                                        *cslot = rem;
+                                        rem = ItemStack::EMPTY;
+                                        break;
+                                    } else if cslot.can_stack_with(&rem) {
+                                        let space =
+                                            cslot.max_stack_size().saturating_sub(cslot.count);
+                                        let mv = space.min(rem.count);
+                                        if mv > 0 {
+                                            cslot.count += mv;
+                                            rem.count -= mv;
+                                            if rem.count == 0 {
+                                                rem = ItemStack::EMPTY;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                write_slot(
+                                    sidx,
+                                    rem,
+                                    p,
+                                    &mut saddle_slot,
+                                    &mut armor_slot,
+                                    &mut chest_slots,
+                                );
+                            }
+                        }
+                    }
+                    ClickMode::Throw => {
+                        if !existing.is_empty() {
+                            if button_num == 1 {
+                                drops.push(existing);
+                                write_slot(
+                                    sidx,
+                                    ItemStack::EMPTY,
+                                    p,
+                                    &mut saddle_slot,
+                                    &mut armor_slot,
+                                    &mut chest_slots,
+                                );
+                            } else {
+                                let mut one = existing;
+                                one.count = 1;
+                                drops.push(one);
+                                let mut rem = existing;
+                                rem.count -= 1;
+                                if rem.count == 0 {
+                                    rem = ItemStack::EMPTY;
+                                }
+                                write_slot(
+                                    sidx,
+                                    rem,
+                                    p,
+                                    &mut saddle_slot,
+                                    &mut armor_slot,
+                                    &mut chest_slots,
+                                );
+                            }
+                        }
+                    }
+                    ClickMode::Swap if (0..9).contains(&button_num) => {
+                        let hotbar_slot = inv_start + 27 + button_num as usize;
+                        let hb = p.inventory.main[button_num as usize];
+                        if is_valid_mount_item(sidx, hb) && (sidx >= 2 || hb.count <= 1) {
+                            write_slot(
+                                sidx,
+                                hb,
+                                p,
+                                &mut saddle_slot,
+                                &mut armor_slot,
+                                &mut chest_slots,
+                            );
+                            write_slot(
+                                hotbar_slot,
+                                existing,
+                                p,
+                                &mut saddle_slot,
+                                &mut armor_slot,
+                                &mut chest_slots,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut snap = Vec::with_capacity(total_slots);
+            for i in 0..total_slots {
+                snap.push(read_slot(i, p, saddle_slot, armor_slot, &chest_slots));
+            }
+            (new_state, p.container.carried, snap)
+        };
+
+        let new_saddle =
+            !saddle_slot.is_empty() && saddle_slot.item_id == sky_data::generated_items::id::SADDLE;
+        let new_armor = if !armor_slot.is_empty()
+            && kind == MobKind::Horse
+            && WorldMob::horse_armor_item_valid(armor_slot.item_id)
+        {
+            armor_slot.item_id
+        } else {
+            0
+        };
+        if has_chest {
+            self.mount_chests
+                .write()
+                .expect("mount_chests lock")
+                .insert(mount_eid, chest_slots);
+        }
+        let equip_changed = new_saddle != old_saddle || new_armor != old_armor;
+        if equip_changed {
+            let mut mguard = self.mobs.write().expect("mobs lock");
+            if let Some(mob) = mguard.get_mut(&mount_eid) {
+                mob.saddle_equipped = new_saddle;
+                mob.horse_armor_item = new_armor;
+            }
+        }
+
+        let equip_update = equip_changed.then_some((mount_eid, new_saddle, new_armor));
+        Some((
+            ContainerClickOutcome {
+                state_id: new_state_id,
+                slots: snapshot,
+                carried,
+                drops,
+                extra_data: Vec::new(),
+                xp_vitals: None,
+                spawn_xp_orb: None,
+                anvil_used: None,
+                grindstone_used: None,
+            },
+            equip_update,
+        ))
     }
 
     pub fn snapshot_xp_orbs(&self) -> Vec<WorldXpOrb> {
@@ -1931,11 +2629,12 @@ impl LiveWorld {
         })
     }
 
-    /// Handles right-clicking a passive mob (`c2s::INTERACT = 0x1A`) with Shears or breeding food.
+    /// Handles right-clicking a mob or vehicle (`c2s::INTERACT = 0x1A`).
     pub fn interact_mob(
         &self,
         player_id: i32,
-        mob_id: i32,
+        target_eid: i32,
+        secondary: bool,
         rng_seed: u64,
     ) -> Option<MobInteractOutcome> {
         let (held, sel_slot, creative, ppos) = {
@@ -1948,12 +2647,41 @@ impl LiveWorld {
                 p.position,
             )
         };
-        if held.is_empty() {
-            return None;
+
+        // 0. Check Boats / Minecarts first
+        {
+            let mut vguard = self.vehicles.write().expect("vehicles lock");
+            if let Some(veh) = vguard.get_mut(&target_eid) {
+                let d2 = (ppos[0] - veh.position[0]).powi(2)
+                    + (ppos[1] - veh.position[1]).powi(2)
+                    + (ppos[2] - veh.position[2]).powi(2);
+                if d2 <= 6.5 * 6.5 && veh.add_passenger(player_id) {
+                    let passengers = veh.passengers.clone();
+                    let vpos = veh.position;
+                    let vyaw = veh.yaw_deg;
+                    drop(vguard);
+                    if let Some(p) = self
+                        .players
+                        .write()
+                        .expect("players lock")
+                        .get_mut(&player_id)
+                    {
+                        p.riding_entity_id = Some(target_eid);
+                        p.position = [vpos[0], vpos[1] + 0.35, vpos[2]];
+                    }
+                    return Some(MobInteractOutcome::MountedEntity {
+                        vehicle_id: target_eid,
+                        passengers,
+                        pos: vpos,
+                        yaw: vyaw,
+                    });
+                }
+                return None;
+            }
         }
 
         let mut mguard = self.mobs.write().expect("mobs lock");
-        let mob = mguard.get_mut(&mob_id)?;
+        let mob = mguard.get_mut(&target_eid)?;
         let dist_sq = (ppos[0] - mob.position[0]).powi(2)
             + (ppos[1] - mob.position[1]).powi(2)
             + (ppos[2] - mob.position[2]).powi(2);
@@ -1961,7 +2689,204 @@ impl LiveWorld {
             return None;
         }
 
-        // 1. Shears on Sheep
+        // 1. Lead attach/detach on passive or equine mobs
+        if held.item_id == sky_data::generated_items::id::LEAD && !mob.kind.is_hostile() {
+            if mob.leash_holder_eid == Some(player_id) {
+                mob.leash_holder_eid = None;
+                return Some(MobInteractOutcome::LeashedMob {
+                    mob_id: target_eid,
+                    holder_eid: 0,
+                    updated_held: None,
+                });
+            }
+            mob.leash_holder_eid = Some(player_id);
+            drop(mguard);
+            let mut updated_held = None;
+            if !creative {
+                let mut pguard = self.players.write().expect("players lock");
+                if let Some(p) = pguard.get_mut(&player_id) {
+                    let after = p
+                        .inventory
+                        .consume_slot(sel_slot, 1)
+                        .unwrap_or(p.inventory.main[sel_slot]);
+                    updated_held = Some((sel_slot, after));
+                }
+            }
+            return Some(MobInteractOutcome::LeashedMob {
+                mob_id: target_eid,
+                holder_eid: player_id,
+                updated_held,
+            });
+        }
+        if held.is_empty() && mob.leash_holder_eid == Some(player_id) && !mob.kind.is_equine() {
+            mob.leash_holder_eid = None;
+            return Some(MobInteractOutcome::LeashedMob {
+                mob_id: target_eid,
+                holder_eid: 0,
+                updated_held: None,
+            });
+        }
+
+        // 2. Equine interactions (Horse, Donkey, Mule): feed/tame, saddle, horse_armor, chest, mount/inventory
+        if mob.kind.is_equine() {
+            if secondary && mob.tamed {
+                return Some(MobInteractOutcome::OpenMountInventory {
+                    mount_eid: target_eid,
+                });
+            }
+            if !held.is_empty() {
+                if mob.tamed
+                    && held.item_id == sky_data::generated_items::id::SADDLE
+                    && !mob.saddle_equipped
+                {
+                    mob.saddle_equipped = true;
+                    let (kind, variant, tamed, has_chest, armor) = (
+                        mob.kind,
+                        mob.horse_variant,
+                        mob.tamed,
+                        mob.kind.is_chested_equine().then_some(mob.has_chest),
+                        mob.horse_armor_item,
+                    );
+                    drop(mguard);
+                    let mut pguard = self.players.write().expect("players lock");
+                    let p = pguard.get_mut(&player_id)?;
+                    let updated = if creative {
+                        p.inventory.main[sel_slot]
+                    } else {
+                        p.inventory
+                            .consume_slot(sel_slot, 1)
+                            .unwrap_or(ItemStack::EMPTY)
+                    };
+                    return Some(MobInteractOutcome::EquippedMount {
+                        mob_id: target_eid,
+                        kind,
+                        variant,
+                        tamed,
+                        has_chest,
+                        saddle: true,
+                        armor_item: armor,
+                        updated_held: (sel_slot, updated),
+                    });
+                }
+                if mob.tamed
+                    && mob.kind == MobKind::Horse
+                    && WorldMob::horse_armor_item_valid(held.item_id)
+                {
+                    mob.horse_armor_item = held.item_id;
+                    let (variant, tamed, saddle, armor) = (
+                        mob.horse_variant,
+                        mob.tamed,
+                        mob.saddle_equipped,
+                        mob.horse_armor_item,
+                    );
+                    drop(mguard);
+                    let mut pguard = self.players.write().expect("players lock");
+                    let p = pguard.get_mut(&player_id)?;
+                    let updated = if creative {
+                        p.inventory.main[sel_slot]
+                    } else {
+                        p.inventory
+                            .consume_slot(sel_slot, 1)
+                            .unwrap_or(ItemStack::EMPTY)
+                    };
+                    return Some(MobInteractOutcome::EquippedMount {
+                        mob_id: target_eid,
+                        kind: MobKind::Horse,
+                        variant,
+                        tamed,
+                        has_chest: None,
+                        saddle,
+                        armor_item: armor,
+                        updated_held: (sel_slot, updated),
+                    });
+                }
+                if mob.tamed
+                    && mob.kind.is_chested_equine()
+                    && held.item_id == sky_data::generated_items::id::CHEST
+                    && !mob.has_chest
+                {
+                    mob.has_chest = true;
+                    let (kind, tamed, saddle) = (mob.kind, mob.tamed, mob.saddle_equipped);
+                    drop(mguard);
+                    let mut pguard = self.players.write().expect("players lock");
+                    let p = pguard.get_mut(&player_id)?;
+                    let updated = if creative {
+                        p.inventory.main[sel_slot]
+                    } else {
+                        p.inventory
+                            .consume_slot(sel_slot, 1)
+                            .unwrap_or(ItemStack::EMPTY)
+                    };
+                    return Some(MobInteractOutcome::EquippedMount {
+                        mob_id: target_eid,
+                        kind,
+                        variant: 0,
+                        tamed,
+                        has_chest: Some(true),
+                        saddle,
+                        armor_item: 0,
+                        updated_held: (sel_slot, updated),
+                    });
+                }
+                if mob.try_feed_equine(held.item_id) {
+                    if mob.tamed {
+                        let _ = mob.try_feed_breeding_food(held.item_id);
+                    }
+                    let (kind, variant, tamed, has_chest) = (
+                        mob.kind,
+                        mob.horse_variant,
+                        mob.tamed,
+                        mob.kind.is_chested_equine().then_some(mob.has_chest),
+                    );
+                    drop(mguard);
+                    let mut pguard = self.players.write().expect("players lock");
+                    let p = pguard.get_mut(&player_id)?;
+                    let updated = if creative {
+                        p.inventory.main[sel_slot]
+                    } else {
+                        p.inventory
+                            .consume_slot(sel_slot, 1)
+                            .unwrap_or(p.inventory.main[sel_slot])
+                    };
+                    return Some(MobInteractOutcome::TamedEquine {
+                        mob_id: target_eid,
+                        kind,
+                        variant,
+                        tamed,
+                        has_chest,
+                        updated_held: Some((sel_slot, updated)),
+                    });
+                }
+            }
+            if !mob.is_baby && mob.rider_entity_id.is_none() {
+                mob.rider_entity_id = Some(player_id);
+                let _newly_tamed = mob.try_tame_step(35);
+                let mpos = mob.position;
+                let myaw = mob.yaw_deg;
+                drop(mguard);
+                if let Some(p) = self
+                    .players
+                    .write()
+                    .expect("players lock")
+                    .get_mut(&player_id)
+                {
+                    p.riding_entity_id = Some(target_eid);
+                    p.position = [mpos[0], mpos[1] + 1.0, mpos[2]];
+                }
+                return Some(MobInteractOutcome::MountedEntity {
+                    vehicle_id: target_eid,
+                    passengers: vec![player_id],
+                    pos: mpos,
+                    yaw: myaw,
+                });
+            }
+        }
+
+        if held.is_empty() {
+            return None;
+        }
+
+        // 3. Shears on Sheep
         if held.item_id == sky_data::generated_items::id::SHEARS
             && let Some(wool_count) = mob.try_shear(rng_seed)
         {
@@ -1980,14 +2905,14 @@ impl LiveWorld {
                 None
             };
             return Some(MobInteractOutcome::ShearedSheep {
-                mob_id,
+                mob_id: target_eid,
                 mob_pos,
                 wool_count,
                 updated_held,
             });
         }
 
-        // 2. Breeding food on Cow / Sheep / Pig / Chicken
+        // 4. Breeding food on Cow / Sheep / Pig / Chicken
         let was_baby = mob.is_baby;
         if let Some(entered_love) = mob.try_feed_breeding_food(held.item_id) {
             let grew_up = was_baby && !mob.is_baby;
@@ -2004,12 +2929,12 @@ impl LiveWorld {
             };
             return if entered_love {
                 Some(MobInteractOutcome::EnteredLove {
-                    mob_id,
+                    mob_id: target_eid,
                     updated_held: (sel_slot, updated),
                 })
             } else {
                 Some(MobInteractOutcome::FedBaby {
-                    mob_id,
+                    mob_id: target_eid,
                     grew_up,
                     sheared_opt,
                     updated_held: (sel_slot, updated),
@@ -2030,6 +2955,7 @@ impl LiveWorld {
         let Some(p) = pguard.get_mut(&entity_id) else {
             return (Vec::new(), None);
         };
+        p.mount_screen_eid = None;
         let mut overflow = Vec::new();
         for st in &mut p.container.craft_grid {
             if !st.is_empty() {
@@ -2140,7 +3066,7 @@ impl LiveWorld {
     pub fn step_mobs_and_vitals(&self, tick_number: u64) -> WorldTickOutcome {
         let mut out = WorldTickOutcome::default();
 
-        let (survival_targets, player_fluid_env) = {
+        let (survival_targets, player_fluid_env, player_positions) = {
             let snapshots: Vec<(i32, [f64; 3], bool, GameMode, bool)> = {
                 let pguard = self.players.read().expect("players lock");
                 pguard
@@ -2159,6 +3085,10 @@ impl LiveWorld {
             let targets: Vec<(i32, [f64; 3])> = snapshots
                 .iter()
                 .filter(|(_, _, _, gm, dead)| *gm == GameMode::Survival && !*dead)
+                .map(|&(eid, pos, _, _, _)| (eid, pos))
+                .collect();
+            let pos_map: HashMap<i32, [f64; 3]> = snapshots
+                .iter()
                 .map(|&(eid, pos, _, _, _)| (eid, pos))
                 .collect();
             let raining = self.is_raining();
@@ -2184,7 +3114,7 @@ impl LiveWorld {
                 let in_fire = is_fire(feet_st) || is_fire(waist_st);
                 env_map.insert(eid, (head_in_water, feet_in_water, in_lava, in_fire));
             }
-            (targets, env_map)
+            (targets, env_map, pos_map)
         };
 
         // Tick active furnaces (smelting raw iron, sand, cobblestone, meats) & sync open viewers
@@ -2280,6 +3210,16 @@ impl LiveWorld {
                     self.generator.surface_height(wx, wz)
                 }) {
                     out.moved_mobs.push(mob.clone());
+                }
+                if let Some(holder_eid) = mob.leash_holder_eid
+                    && let Some(&hpos) = player_positions.get(&holder_eid)
+                {
+                    let (pulled, snapped) = mob.step_leash_pull(hpos);
+                    if snapped {
+                        out.unleashed_mobs.push((mob.entity_id, mob.position));
+                    } else if pulled {
+                        out.moved_mobs.push(mob.clone());
+                    }
                 }
                 if mob.kind.is_hostile()
                     && let Some((target_pid, ppos)) = nearest
@@ -2827,6 +3767,116 @@ impl LiveWorld {
             }
         }
 
+        // Step active Boats & Minecarts (water buoyancy, rail tracking, detector/activator rails)
+        {
+            let mut vguard = self.vehicles.write().expect("vehicles lock");
+            let v_ids: Vec<i32> = vguard.keys().copied().collect();
+            let mut detector_edits: Vec<((i32, i32, i32), bool)> = Vec::new();
+            for vid in v_ids {
+                let Some(mut veh) = vguard.get(&vid).cloned() else {
+                    continue;
+                };
+                let step_out = veh.step_physics(
+                    |x, y, z| self.get_block(x, y, z) == generated_blocks::default_state::WATER,
+                    |x, y, z| {
+                        let st = self.get_block(x, y, z);
+                        !sky_world::generated_blocks::is_air_state(st)
+                            && st != generated_blocks::default_state::WATER
+                    },
+                    |x, y, z| {
+                        let st = self.get_block(x, y, z);
+                        let bare = sky_world::placement::bare_block_name(st);
+                        if !sky_world::placement::is_rail_name(bare) {
+                            return None;
+                        }
+                        let shape =
+                            generated_blocks::state_property(st, "shape").unwrap_or("north_south");
+                        let own_pow =
+                            generated_blocks::state_property(st, "powered") == Some("true");
+                        let adj_pow = own_pow
+                            || [
+                                (x + 1, y, z),
+                                (x - 1, y, z),
+                                (x, y, z + 1),
+                                (x, y, z - 1),
+                                (x, y - 1, z),
+                            ]
+                            .into_iter()
+                            .any(|(ax, ay, az)| {
+                                let ab = sky_world::placement::bare_block_name(
+                                    self.get_block(ax, ay, az),
+                                );
+                                matches!(
+                                    ab,
+                                    "redstone_torch" | "redstone_wall_torch" | "redstone_block"
+                                ) || generated_blocks::state_property(
+                                    self.get_block(ax, ay, az),
+                                    "powered",
+                                ) == Some("true")
+                            });
+                        Some((bare, shape, adj_pow))
+                    },
+                );
+                detector_edits.extend(step_out.detector_changes);
+                if step_out.eject_riders {
+                    let mut pguard = self.players.write().expect("players lock");
+                    for p in pguard.values_mut() {
+                        if p.riding_entity_id == Some(vid) {
+                            p.riding_entity_id = None;
+                            out.ejected_players.push((p.entity_id, vid));
+                        }
+                    }
+                }
+                if step_out.moved {
+                    out.moved_vehicles.push(veh.clone());
+                }
+                vguard.insert(vid, veh);
+            }
+            drop(vguard);
+            for (dpos, active) in detector_edits {
+                let st = self.get_block(dpos.0, dpos.1, dpos.2);
+                if sky_world::placement::bare_block_name(st) == "detector_rail"
+                    && let Some(next_st) = generated_blocks::with_state_property(
+                        st,
+                        "powered",
+                        if active { "true" } else { "false" },
+                    )
+                    && self.set_block(dpos.0, dpos.1, dpos.2, next_st)
+                {
+                    out.detector_updates.push((dpos, next_st));
+                }
+            }
+        }
+
+        // Step active Fishing Bobbers (`bite_countdown`, `DATA_BITING`)
+        {
+            let mut fguard = self.fishing_hooks.write().expect("fishing_hooks lock");
+            let f_ids: Vec<i32> = fguard.keys().copied().collect();
+            for fid in f_ids {
+                let Some(mut hook) = fguard.get(&fid).cloned() else {
+                    continue;
+                };
+                let prev_pos = hook.position;
+                let meta_changed = hook.step_tick(|x, y, z| {
+                    self.get_block(x, y, z) == generated_blocks::default_state::WATER
+                });
+                if meta_changed {
+                    out.hook_meta_updates.push((
+                        hook.entity_id,
+                        hook.hooked_entity_id,
+                        hook.is_biting(),
+                    ));
+                }
+                let d2 = (hook.position[0] - prev_pos[0]).powi(2)
+                    + (hook.position[1] - prev_pos[1]).powi(2)
+                    + (hook.position[2] - prev_pos[2]).powi(2);
+                if d2 > 1e-6 {
+                    out.hook_moved.push(hook.clone());
+                }
+                fguard.insert(fid, hook);
+            }
+        }
+
         out
     }
 
@@ -2842,6 +3892,16 @@ impl LiveWorld {
     }
 
     pub fn remove_player(&self, entity_id: i32) {
+        let _ = self.dismount_player(entity_id);
+        self.fishing_hooks
+            .write()
+            .expect("fishing_hooks lock")
+            .retain(|_, h| h.owner_entity_id != entity_id);
+        for mob in self.mobs.write().expect("mobs lock").values_mut() {
+            if mob.leash_holder_eid == Some(entity_id) {
+                mob.leash_holder_eid = None;
+            }
+        }
         self.players
             .write()
             .expect("players lock")

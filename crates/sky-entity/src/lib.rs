@@ -4,12 +4,14 @@
 pub mod combat;
 pub mod item_drop;
 pub mod mob;
+pub mod vehicle;
 pub mod vitals;
 pub mod xp_orb;
 
 pub use combat::compute_melee_knockback;
 pub use item_drop::{WorldItemDrop, block_survival_drop};
 pub use mob::{MobKind, WorldMob};
+pub use vehicle::{VehicleKind, VehicleStepOutcome, WorldVehicle};
 pub use vitals::{MAX_FOOD, MAX_HEALTH, PlayerVitals};
 pub use xp_orb::WorldXpOrb;
 
@@ -74,5 +76,47 @@ mod tests {
         let prev = v.xp_level;
         assert!(v.deduct_levels(3));
         assert_eq!(v.xp_level, prev - 3);
+    }
+
+    #[test]
+    fn phase20_boats_powered_rails_horse_taming_and_leads_work() {
+        let mut boat = WorldVehicle::new(
+            700,
+            VehicleKind::Boat(item_id::OAK_BOAT),
+            [0.0, 64.2, 0.0],
+            0.0,
+        );
+        boat.paddle_left = true;
+        boat.paddle_right = true;
+        let b_out = boat.step_physics(|_, y, _| y == 64, |_, y, _| y < 64, |_, _, _| None);
+        assert!(b_out.moved);
+        assert!(boat.position[2] > 0.0);
+
+        let mut cart = WorldVehicle::new(701, VehicleKind::Minecart, [4.5, 65.0625, 2.5], 0.0);
+        let c_out = cart.step_physics(
+            |_, _, _| false,
+            |_, y, _| y < 65,
+            |x, y, z| {
+                (y == 65 && z == 2 && (4..=8).contains(&x)).then_some((
+                    "powered_rail",
+                    "east_west",
+                    true,
+                ))
+            },
+        );
+        assert!(c_out.moved);
+        assert!(cart.velocity[0] > 0.0);
+
+        let mut horse = WorldMob::new(702, MobKind::Horse, [0.0, 65.0, 0.0]);
+        assert!(horse.try_feed_equine(item_id::GOLDEN_CARROT));
+        assert!(horse.try_feed_equine(item_id::GOLDEN_CARROT));
+        assert!(horse.tamed);
+
+        let mut cow = WorldMob::new(703, MobKind::Cow, [0.0, 65.0, 0.0]);
+        cow.leash_holder_eid = Some(1);
+        let (pulled, snapped) = cow.step_leash_pull([7.0, 65.0, 0.0]);
+        assert!(pulled && !snapped && cow.position[0] > 0.0);
+        let (_, snapped_far) = cow.step_leash_pull([30.0, 65.0, 0.0]);
+        assert!(snapped_far && cow.leash_holder_eid.is_none());
     }
 }

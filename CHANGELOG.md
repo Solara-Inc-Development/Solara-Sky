@@ -4,7 +4,17 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
-## [Phase 19 — Brewing Stand, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows] — 2026-12-15
+## [Phase 20 — Boats, Minecarts & Rails, Horses/Donkeys/Mules, Leads & Fishing] — 2026-12-15
+### Added
+- Created `crates/sky-entity/src/vehicle.rs` (`VehicleKind`, `WorldVehicle`) supporting all wood Boats & Chest Boats (`max_passengers = 2` / `1`, water buoyancy & paddling speed) and Minecarts (`Regular`, `Chest`, `Furnace`, `TNT`, `Hopper`) with rail snapping, powered-rail boost, detector-rail activation, and activator-rail rider ejection; extended `MobKind` & `WorldMob` in `mob.rs` with `Horse`, `Donkey`, and `Mule` (temper/taming, golden carrot/apple/hay feeding, coat variants, saddle/horse armor/chest state, and elastic `step_leash_pull` + 10-block snap).
+- Extended `crates/sky-world/src/placement.rs` with `is_rail_name` (`rail`, `powered_rail`, `detector_rail`, `activator_rail`), passability, curve/slope shape solver (`compute_rail_shape`), and neighbor track updates, plus fallback crafting recipes in `crates/sky-inventory/src/container.rs` (`oak_boat`, `minecart`, `rail`, `powered_rail`, `detector_rail`, `activator_rail`, `fishing_rod`, `lead`).
+- Created `WorldFishingHook` (`FISHING_BOBBER = 160`) in `crates/sky-projectile/src/lib.rs` with cast trajectory, water bobbing, `Lure`-scaled bite countdown, and vanilla-weighted loot/XP drops.
+- Added bytecode-verified MC `26.3` encoders/decoders in `crates/sky-protocol/{entities.rs,survival.rs}`: `encode_set_passengers` (`0x6D`), `encode_set_entity_link` (`0x66`), `encode_set_equipment` (`0x68`), `encode_mount_screen_open` (`0x2A`), `encode_move_vehicle` (`0x3A`) / `decode_move_vehicle` (`0x22`), `decode_paddle_boat` (`0x23`), `player_command_action` + `decode_player_command` (`0x2A`), and `Boat`/`FishingHook`/`Horse`/`Donkey`/`Mule` metadata codecs (`SET_ENTITY_DATA`).
+- Wired vehicle spawning/mounting/paddling/movement, Equine taming/saddling/armor/chest/`MOUNT_SCREEN_OPEN` window clicks (`apply_mount_click`), `SHIFT` dismount, `LEAD` attach/detach/snap, fishing cast/bite/reel + SFX in `sky-server` (`world_state.rs`, `tick.rs`, `net.rs`, `sounds.rs`) and `/spawnmob horse|donkey|mule` in `sky-command`, expanding automated tests to **`67/67`** passing (`0` warnings) + all 5 live E2E smoke modes passing.
+
+---
+
+## [Phase 19 — Brewing Stand, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows] — 2026-12-15 (`1d40cb5`)
 ### Added
 - Expanded `crates/sky-effects/src/lib.rs` to cover all `40/40` MC `26.3` `Registries.MOB_EFFECT` entries (`0..=39`) and all `46/46` `Registries.POTION` definitions (`0..=45`: `WATER` through `INFESTED`), plus `EffectTickOutcome`, `PlayerEffects` combat/mining/vitals modifiers (`melee_damage_bonus`, `mining_speed_multiplier`, `has_fire_resistance`, `has_water_breathing`, `has_slow_falling`, `has_invisibility`, `has_glowing`, `fall_distance_reduction`, `health_boost_bonus`, `tick_detailed`).
 - Added `crates/sky-inventory/src/brewing.rs` implementing the full MC `26.3` Brewing Stand recipe graph (`is_potion_bottle`, `is_brewing_fuel`, `is_brewing_reagent`, `brew_transform` for base mixes, `redstone` extend, `glowstone_dust` amplify, `fermented_spider_eye` corruptions, `gunpowder` -> `splash_potion`, `dragon_breath` -> `lingering_potion`) plus `tipped_arrow` imbue crafting (`8 arrow + 1 lingering_potion -> 8 tipped_arrow`) and fallback `brewing_stand`/`glass_bottle`/`blaze_powder` recipes in `container.rs`.

@@ -1,6 +1,6 @@
 # PHASES.md — Solara-Sky Development Phases (`Phase 0` – `Phase 45`)
 
-> **Overall Progress:** `20 / 46` Phases (`Stage 0`, `Stage 1`, and `Phase 19` Complete; `Phases 20–45` Planned)  
+> **Overall Progress:** `21 / 46` Phases (`Stage 0`, `Stage 1`, and `Phases 19–20` Complete; `Phases 21–45` Planned)  
 > **Structure:** `7` Stages (`Stage 0` – `Stage 6`) — **Playable-First**: Stage 1 delivers a fully playable survival game before later stages add more content.  
 > **Target:** Complete, optimized Vanilla Minecraft: Java Edition `26.3` (`777`) server
 
@@ -39,9 +39,9 @@
 
 | Phase | Title | Status |
 | :--- | :--- | :--- |
-| **Phase 19** | Brewing Stand, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows | **Completed** (2026-12-15) |
-| **Phase 20** | Boats, Minecarts & Rails, Horses/Donkeys/Mules, Leads & Fishing | Planned (next, on approval) |
-| **Phase 21** | The Nether Dimension (`1:8` Portals, `5` Biomes, Fortresses, Bastions, Respawn Anchor) | Planned |
+| **Phase 19** | Brewing Stand, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows | **Completed** (`1d40cb5`) |
+| **Phase 20** | Boats, Minecarts & Rails, Horses/Donkeys/Mules, Leads & Fishing | **Completed** (2026-12-15) |
+| **Phase 21** | The Nether Dimension (`1:8` Portals, `5` Biomes, Fortresses, Bastions, Respawn Anchor) | Planned (next, on approval) |
 | **Phase 22** | Nether Mobs, Piglin Bartering, Smithing (Netherite + Armor Trims), **Wither Boss** & Beacons | Planned |
 | **Phase 23** | Strongholds, Eyes of Ender, The End & **Ender Dragon** Boss Fight | Planned |
 | **Phase 24** | Outer End Islands, End Cities/Ships, Shulkers, Ender Chests/Pearls & **Elytra + Firework** Flight | Planned |

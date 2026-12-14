@@ -12,6 +12,9 @@ pub enum MobKind {
     Skeleton,
     Spider,
     Creeper,
+    Horse,
+    Donkey,
+    Mule,
 }
 
 impl MobKind {
@@ -31,6 +34,9 @@ impl MobKind {
             "skeleton" => Some(Self::Skeleton),
             "spider" => Some(Self::Spider),
             "creeper" => Some(Self::Creeper),
+            "horse" => Some(Self::Horse),
+            "donkey" => Some(Self::Donkey),
+            "mule" => Some(Self::Mule),
             _ => None,
         }
     }
@@ -45,6 +51,9 @@ impl MobKind {
             Self::Skeleton => entity_id::SKELETON as i32,
             Self::Spider => entity_id::SPIDER as i32,
             Self::Creeper => entity_id::CREEPER as i32,
+            Self::Horse => entity_id::HORSE as i32,
+            Self::Donkey => entity_id::DONKEY as i32,
+            Self::Mule => entity_id::MULE as i32,
         }
     }
 
@@ -54,9 +63,18 @@ impl MobKind {
             Self::Cow => 10.0,
             Self::Sheep => 8.0,
             Self::Chicken => 4.0,
-            Self::Zombie | Self::Skeleton | Self::Creeper => 20.0,
+            Self::Zombie | Self::Skeleton | Self::Creeper | Self::Donkey | Self::Mule => 20.0,
             Self::Spider => 16.0,
+            Self::Horse => 22.0,
         }
+    }
+
+    pub const fn is_equine(self) -> bool {
+        matches!(self, Self::Horse | Self::Donkey | Self::Mule)
+    }
+
+    pub const fn is_chested_equine(self) -> bool {
+        matches!(self, Self::Donkey | Self::Mule)
     }
 
     pub const fn is_hostile(self) -> bool {
@@ -95,6 +113,7 @@ impl MobKind {
             Self::Skeleton => (item_id::BONE, 2),
             Self::Spider => (item_id::STRING, 2),
             Self::Creeper => (item_id::GUNPOWDER, 2),
+            Self::Horse | Self::Donkey | Self::Mule => (item_id::LEATHER, 2),
         }
     }
 
@@ -102,12 +121,21 @@ impl MobKind {
     pub const fn death_xp(self) -> i32 {
         match self {
             Self::Zombie | Self::Skeleton | Self::Spider | Self::Creeper => 5,
-            Self::Pig | Self::Cow | Self::Sheep | Self::Chicken => 2,
+            Self::Pig
+            | Self::Cow
+            | Self::Sheep
+            | Self::Chicken
+            | Self::Horse
+            | Self::Donkey
+            | Self::Mule => 2,
         }
     }
 
     pub const fn is_breedable(self) -> bool {
-        matches!(self, Self::Pig | Self::Cow | Self::Sheep | Self::Chicken)
+        matches!(
+            self,
+            Self::Pig | Self::Cow | Self::Sheep | Self::Chicken | Self::Horse | Self::Donkey
+        )
     }
 
     /// Checks whether `item` is Vanilla breeding food for this passive animal.
@@ -118,6 +146,10 @@ impl MobKind {
                 item == item_id::CARROT || item == item_id::POTATO || item == item_id::BEETROOT
             }
             Self::Chicken => item == item_id::WHEAT_SEEDS || item == item_id::BEETROOT_SEEDS,
+            Self::Horse | Self::Donkey => {
+                item == item_id::GOLDEN_CARROT || item == item_id::GOLDEN_APPLE
+            }
+            Self::Mule => false,
             _ => false,
         }
     }
@@ -138,6 +170,14 @@ pub struct WorldMob {
     pub breed_cooldown: u32,
     pub sheared: bool,
     pub regrow_wool_ticks: u32,
+    pub tamed: bool,
+    pub temper: u8,
+    pub horse_variant: i32,
+    pub has_chest: bool,
+    pub saddle_equipped: bool,
+    pub horse_armor_item: u32,
+    pub rider_entity_id: Option<i32>,
+    pub leash_holder_eid: Option<i32>,
 }
 
 impl WorldMob {
@@ -160,7 +200,80 @@ impl WorldMob {
             breed_cooldown: 0,
             sheared: false,
             regrow_wool_ticks: 0,
+            tamed: false,
+            temper: 0,
+            horse_variant: entity_id.abs() % 7,
+            has_chest: false,
+            saddle_equipped: false,
+            horse_armor_item: 0,
+            rider_entity_id: None,
+            leash_holder_eid: None,
         }
+    }
+
+    /// Returns `true` if feeding/riding increased temper enough to tame an untamed Horse/Donkey/Mule.
+    pub fn try_tame_step(&mut self, temper_gain: u8) -> bool {
+        if !self.kind.is_equine() || self.is_baby || self.tamed {
+            return false;
+        }
+        self.temper = self.temper.saturating_add(temper_gain);
+        if self.temper >= 100 {
+            self.tamed = true;
+            return true;
+        }
+        false
+    }
+
+    /// Feeds taming/healing equine food (`wheat`, `sugar`, `apple`, `hay_block`, `golden_carrot`, `golden_apple`).
+    pub fn try_feed_equine(&mut self, item: u32) -> bool {
+        if !self.kind.is_equine() {
+            return false;
+        }
+        let (heal, gain) = match item {
+            item_id::SUGAR => (1.0, 25u8),
+            item_id::WHEAT => (2.0, 25),
+            item_id::APPLE => (3.0, 34),
+            item_id::GOLDEN_CARROT => (4.0, 50),
+            item_id::GOLDEN_APPLE => (10.0, 100),
+            item_id::HAY_BLOCK => (20.0, 100),
+            _ => return false,
+        };
+        self.health = (self.health + heal).min(self.kind.max_health());
+        self.try_tame_step(gain);
+        true
+    }
+
+    pub const fn horse_armor_item_valid(item: u32) -> bool {
+        matches!(
+            item,
+            item_id::LEATHER_HORSE_ARMOR
+                | item_id::COPPER_HORSE_ARMOR
+                | item_id::IRON_HORSE_ARMOR
+                | item_id::GOLDEN_HORSE_ARMOR
+                | item_id::DIAMOND_HORSE_ARMOR
+        )
+    }
+
+    /// Pulls a leashed mob smoothly toward `holder_pos`.
+    /// Returns `(moved, snapped)` where `snapped == true` when distance exceeds `10.0` blocks.
+    pub fn step_leash_pull(&mut self, holder_pos: [f64; 3]) -> (bool, bool) {
+        let dx = holder_pos[0] - self.position[0];
+        let dy = holder_pos[1] - self.position[1];
+        let dz = holder_pos[2] - self.position[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        if dist > 10.0 {
+            self.leash_holder_eid = None;
+            return (false, true);
+        }
+        if dist > 4.0 {
+            let pull = ((dist - 3.5) * 0.14).clamp(0.08, 0.45);
+            self.position[0] += (dx / dist) * pull;
+            self.position[2] += (dz / dist) * pull;
+            self.position[1] = holder_pos[1];
+            self.yaw_deg = ((-dx).atan2(dz).to_degrees()) as f32;
+            return (true, false);
+        }
+        (false, false)
     }
 
     pub fn new_baby(entity_id: i32, kind: MobKind, position: [f64; 3]) -> Self {

@@ -861,6 +861,70 @@ pub fn decode_recipe_book_seen_recipe(r: &mut PacketReader<'_>) -> ProtocolResul
     Ok(r.read_varint()?.max(0) as u32)
 }
 
+/// Encodes bytecode-verified MC `26.3` `ClientboundMountScreenOpenPacket` (`s2c::MOUNT_SCREEN_OPEN = 0x2A`):
+/// `VarInt container_id, VarInt inventory_columns, i32 entity_id`.
+pub fn encode_mount_screen_open(
+    container_id: i32,
+    inventory_columns: i32,
+    entity_id: i32,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(14);
+    w.write_varint(container_id);
+    w.write_varint(inventory_columns);
+    w.write_i32(entity_id);
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `ClientboundMoveVehiclePacket` (`s2c::MOVE_VEHICLE = 0x3A`):
+/// `f64 x, f64 y, f64 z, f32 y_rot, f32 x_rot`.
+pub fn encode_move_vehicle(pos: [f64; 3], y_rot: f32, x_rot: f32) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(32);
+    w.write_f64(pos[0]);
+    w.write_f64(pos[1]);
+    w.write_f64(pos[2]);
+    w.write_f32(y_rot);
+    w.write_f32(x_rot);
+    w.into_inner()
+}
+
+/// Decodes bytecode-verified MC `26.3` `ServerboundMoveVehiclePacket` (`c2s::MOVE_VEHICLE = 0x22`).
+pub fn decode_move_vehicle(r: &mut PacketReader<'_>) -> ProtocolResult<([f64; 3], f32, f32, bool)> {
+    let x = r.read_f64()?;
+    let y = r.read_f64()?;
+    let z = r.read_f64()?;
+    let y_rot = r.read_f32()?;
+    let x_rot = r.read_f32()?;
+    let on_ground = r.read_bool()?;
+    Ok(([x, y, z], y_rot, x_rot, on_ground))
+}
+
+/// Decodes bytecode-verified MC `26.3` `ServerboundPaddleBoatPacket` (`c2s::PADDLE_BOAT = 0x23`).
+pub fn decode_paddle_boat(r: &mut PacketReader<'_>) -> ProtocolResult<(bool, bool)> {
+    let left = r.read_bool()?;
+    let right = r.read_bool()?;
+    Ok((left, right))
+}
+
+/// Vanilla `ServerboundPlayerCommandPacket$Action` ordinals in MC `26.3`:
+/// `3 = START_RIDING_JUMP`, `4 = STOP_RIDING_JUMP`, `5 = OPEN_INVENTORY`.
+pub mod player_command_action {
+    pub const STOP_SLEEPING: i32 = 0;
+    pub const START_SPRINTING: i32 = 1;
+    pub const STOP_SPRINTING: i32 = 2;
+    pub const START_RIDING_JUMP: i32 = 3;
+    pub const STOP_RIDING_JUMP: i32 = 4;
+    pub const OPEN_INVENTORY: i32 = 5;
+    pub const START_FALL_FLYING: i32 = 6;
+}
+
+/// Decodes bytecode-verified MC `26.3` `ServerboundPlayerCommandPacket` (`c2s::PLAYER_COMMAND = 0x2A`).
+pub fn decode_player_command(r: &mut PacketReader<'_>) -> ProtocolResult<(i32, i32, i32)> {
+    let entity_id = r.read_varint()?;
+    let action = r.read_varint()?;
+    let data = r.read_varint()?;
+    Ok((entity_id, action, data))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1055,5 +1119,23 @@ mod tests {
         iw.write_bool(false);
         let mut ir2 = PacketReader::new(iw.as_slice());
         assert_eq!(decode_interact_entity(&mut ir2).unwrap(), (42, 0, false));
+
+        // Phase 20: MountScreenOpen, MoveVehicle, PaddleBoat & PlayerCommand
+        let ms = encode_mount_screen_open(7, 5, 404);
+        let mut msr = PacketReader::new(&ms);
+        assert_eq!(msr.read_varint().unwrap(), 7);
+        assert_eq!(msr.read_varint().unwrap(), 5);
+        assert_eq!(msr.read_i32().unwrap(), 404);
+
+        let mv = encode_move_vehicle([12.5, -58.0, -3.25], 45.0, 0.0);
+        let mut mvw = PacketWriter::new();
+        mvw.write_slice(&mv);
+        mvw.write_bool(true);
+        let mut mvr = PacketReader::new(mvw.as_slice());
+        let (vp, vy, vp_rot, vog) = decode_move_vehicle(&mut mvr).unwrap();
+        assert_eq!(vp, [12.5, -58.0, -3.25]);
+        assert!((vy - 45.0).abs() < 1e-6);
+        assert!(vp_rot.abs() < 1e-6);
+        assert!(vog);
     }
 }

@@ -485,6 +485,61 @@ pub fn broadcast_bottle_fill_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
     );
 }
 
+pub fn broadcast_fishing_cast_sound(world: &LiveWorld, player_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_FISHING_BOBBER_THROW,
+        SoundSource::Neutral,
+        player_eid,
+        0.5,
+        0.4,
+    );
+}
+
+pub fn broadcast_fishing_bite_sound(world: &LiveWorld, pos: [f64; 3]) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ENTITY_FISHING_BOBBER_SPLASH,
+        SoundSource::Neutral,
+        pos,
+        0.25,
+        1.0,
+    );
+}
+
+pub fn broadcast_fishing_retrieve_sound(world: &LiveWorld, player_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_FISHING_BOBBER_RETRIEVE,
+        SoundSource::Neutral,
+        player_eid,
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_horse_saddle_sound(world: &LiveWorld, mob_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_HORSE_SADDLE,
+        SoundSource::Neutral,
+        mob_eid,
+        0.5,
+        1.0,
+    );
+}
+
+pub fn broadcast_horse_armor_sound(world: &LiveWorld, mob_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_HORSE_ARMOR,
+        SoundSource::Neutral,
+        mob_eid,
+        1.0,
+        1.0,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

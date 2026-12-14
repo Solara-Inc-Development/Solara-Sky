@@ -213,6 +213,14 @@ pub fn is_chest_name(bare: &str) -> bool {
     matches!(bare, "chest" | "trapped_chest")
 }
 
+#[inline]
+pub fn is_rail_name(bare: &str) -> bool {
+    matches!(
+        bare,
+        "rail" | "powered_rail" | "detector_rail" | "activator_rail"
+    )
+}
+
 /// Returns `true` if `state_id` is passable for arrows / player movement (non-colliding or open).
 pub fn is_passable_state(state_id: u32) -> bool {
     if is_air_state(state_id) || state_id == default_state::WATER {
@@ -236,6 +244,10 @@ pub fn is_passable_state(state_id: u32) -> bool {
             | "dandelion"
             | "poppy"
             | "vine"
+            | "rail"
+            | "powered_rail"
+            | "detector_rail"
+            | "activator_rail"
     ) {
         return true;
     }
@@ -520,7 +532,77 @@ pub fn recompute_connected_state(
         return s;
     }
 
+    if is_rail_name(bare) {
+        let shape = compute_rail_shape(pos, bare, HorizDir::North, get_block);
+        return set_if_present(current_state, "shape", shape);
+    }
+
     current_state
+}
+
+fn rail_at(get_block: &dyn Fn(i32, i32, i32) -> u32, x: i32, y: i32, z: i32) -> bool {
+    let st = get_block(x, y, z);
+    if is_rail_name(bare_block_name(st)) {
+        return true;
+    }
+    let st_up = get_block(x, y + 1, z);
+    is_rail_name(bare_block_name(st_up)) || is_rail_name(bare_block_name(get_block(x, y - 1, z)))
+}
+
+fn compute_rail_shape(
+    pos: Coord3,
+    bare: &str,
+    player_facing: HorizDir,
+    get_block: &dyn Fn(i32, i32, i32) -> u32,
+) -> &'static str {
+    let (x, y, z) = pos;
+    let n = rail_at(get_block, x, y, z - 1);
+    let s = rail_at(get_block, x, y, z + 1);
+    let w = rail_at(get_block, x - 1, y, z);
+    let e = rail_at(get_block, x + 1, y, z);
+
+    let up_n = is_rail_name(bare_block_name(get_block(x, y + 1, z - 1)));
+    let up_s = is_rail_name(bare_block_name(get_block(x, y + 1, z + 1)));
+    let up_w = is_rail_name(bare_block_name(get_block(x - 1, y + 1, z)));
+    let up_e = is_rail_name(bare_block_name(get_block(x + 1, y + 1, z)));
+
+    if up_e {
+        return "ascending_east";
+    }
+    if up_w {
+        return "ascending_west";
+    }
+    if up_n {
+        return "ascending_north";
+    }
+    if up_s {
+        return "ascending_south";
+    }
+
+    if bare == "rail" {
+        if n && w && !s && !e {
+            return "north_west";
+        }
+        if n && e && !s && !w {
+            return "north_east";
+        }
+        if s && w && !n && !e {
+            return "south_west";
+        }
+        if s && e && !n && !w {
+            return "south_east";
+        }
+    }
+
+    if (w || e) && !n && !s {
+        "east_west"
+    } else if (n || s) && !w && !e {
+        "north_south"
+    } else if matches!(player_facing, HorizDir::East | HorizDir::West) && !(n && s) {
+        "east_west"
+    } else {
+        "north_south"
+    }
 }
 
 /// Computes neighbor block updates around `changed_positions` when blocks are placed or broken.
@@ -907,6 +989,19 @@ pub fn resolve_block_placement(
             vec![(target_pos, foot), (head_pos, head)],
             get_block,
         ));
+    }
+
+    // 5b. Rails (`rail`, `powered_rail`, `detector_rail`, `activator_rail`)
+    if is_rail_name(bare_item) {
+        let below = get_block(target_pos.0, target_pos.1 - 1, target_pos.2);
+        if !is_sturdy_top_support(below, false) {
+            return None;
+        }
+        let shape = compute_rail_shape(target_pos, bare_item, player_facing, get_block);
+        state = set_if_present(state, "shape", shape);
+        state = set_if_present(state, "powered", "false");
+        state = set_if_present(state, "waterlogged", "false");
+        return Some(apply_with_neighbors(vec![(target_pos, state)], get_block));
     }
 
     // 6. Slabs (`*_slab`)

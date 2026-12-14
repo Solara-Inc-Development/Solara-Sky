@@ -311,6 +311,115 @@ pub fn encode_experience_orb_metadata(entity_id: i32, xp_value: i32) -> Vec<u8> 
     w.into_inner()
 }
 
+/// Encodes bytecode-verified MC `26.3` `ClientboundSetPassengersPacket` (`s2c::SET_PASSENGERS = 0x6D`):
+/// `VarInt vehicle_entity_id, VarInt len, [VarInt passenger_entity_id]`.
+pub fn encode_set_passengers(vehicle_entity_id: i32, passengers: &[i32]) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(10 + passengers.len() * 5);
+    w.write_varint(vehicle_entity_id);
+    w.write_varint(passengers.len() as i32);
+    for &pid in passengers {
+        w.write_varint(pid);
+    }
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `ClientboundSetEntityLinkPacket` (`s2c::SET_ENTITY_LINK = 0x66`):
+/// `i32 source_entity_id, i32 dest_holder_id` (`0` = detached leash).
+pub fn encode_set_entity_link(source_entity_id: i32, holder_entity_id: i32) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(8);
+    w.write_i32(source_entity_id);
+    w.write_i32(holder_entity_id);
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `ClientboundSetEquipmentPacket` (`s2c::SET_EQUIPMENT = 0x68`):
+/// `slot_id`: `0=Mainhand, 1=Offhand, 2=Feet, 3=Legs, 4=Chest, 5=Head, 6=Body (Horse Armor), 7=Saddle`.
+pub fn encode_set_equipment(
+    entity_id: i32,
+    slots: &[(u8, crate::survival::WireItemStack<'_>)],
+) -> Vec<u8> {
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    let mut w = PacketWriter::with_capacity(16 + slots.len() * 16);
+    w.write_varint(entity_id);
+    let last = slots.len() - 1;
+    for (idx, &(slot_id, item)) in slots.iter().enumerate() {
+        let b = (slot_id & 0x7F) | if idx < last { 0x80 } else { 0x00 };
+        w.write_u8(b);
+        crate::survival::write_optional_item_stack_full(&mut w, item);
+    }
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `AbstractBoat`:
+/// - Index `11` (`DATA_ID_PADDLE_LEFT`, `BOOLEAN = 8`)
+/// - Index `12` (`DATA_ID_PADDLE_RIGHT`, `BOOLEAN = 8`)
+pub fn encode_boat_metadata(entity_id: i32, paddle_left: bool, paddle_right: bool) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16);
+    w.write_varint(entity_id);
+    w.write_u8(11);
+    w.write_varint(8);
+    w.write_bool(paddle_left);
+    w.write_u8(12);
+    w.write_varint(8);
+    w.write_bool(paddle_right);
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `FishingHook`:
+/// - Index `8` (`DATA_HOOKED_ENTITY`, `INT = 1`, encodes `hooked_eid + 1` or `0`)
+/// - Index `9` (`DATA_BITING`, `BOOLEAN = 8`)
+pub fn encode_fishing_hook_metadata(
+    entity_id: i32,
+    hooked_entity_id: Option<i32>,
+    biting: bool,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16);
+    w.write_varint(entity_id);
+    w.write_u8(8);
+    w.write_varint(1);
+    w.write_varint(hooked_entity_id.map_or(0, |id| id + 1));
+    w.write_u8(9);
+    w.write_varint(8);
+    w.write_bool(biting);
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `AbstractHorse` / `Horse` / `AbstractChestedHorse`:
+/// - Index `16` (`DATA_BABY_ID`, `BOOLEAN = 8`)
+/// - Index `18` (`AbstractHorse::DATA_ID_FLAGS`, `BYTE = 0`, `0x02` = `FLAG_TAME`)
+/// - Index `19`: `INT = 1` (`Horse::DATA_ID_TYPE_VARIANT`) OR `BOOLEAN = 8` (`AbstractChestedHorse::DATA_ID_CHEST`)
+pub fn encode_horse_metadata(
+    entity_id: i32,
+    is_baby: bool,
+    tamed: bool,
+    horse_variant: Option<i32>,
+    has_chest: Option<bool>,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(24);
+    w.write_varint(entity_id);
+    w.write_u8(16);
+    w.write_varint(8);
+    w.write_bool(is_baby);
+    w.write_u8(18);
+    w.write_varint(0);
+    w.write_u8(if tamed { 0x02 } else { 0x00 });
+    if let Some(variant) = horse_variant {
+        w.write_u8(19);
+        w.write_varint(1);
+        w.write_varint(variant);
+    } else if let Some(chest) = has_chest {
+        w.write_u8(19);
+        w.write_varint(8);
+        w.write_bool(chest);
+    }
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +477,34 @@ mod tests {
         assert_eq!(r.read_varint().unwrap(), GameMode::Survival as i32);
         assert!(r.read_bool().unwrap());
         assert_eq!(r.read_varint().unwrap(), 15);
+    }
+
+    #[test]
+    fn phase20_vehicle_mount_leash_and_fishing_metadata_roundtrip() {
+        let sp = encode_set_passengers(500, &[101, 102]);
+        let mut pr = PacketReader::new(&sp);
+        assert_eq!(pr.read_varint().unwrap(), 500);
+        assert_eq!(pr.read_varint().unwrap(), 2);
+        assert_eq!(pr.read_varint().unwrap(), 101);
+        assert_eq!(pr.read_varint().unwrap(), 102);
+
+        let sl = encode_set_entity_link(201, 101);
+        let mut lr = PacketReader::new(&sl);
+        assert_eq!(lr.read_i32().unwrap(), 201);
+        assert_eq!(lr.read_i32().unwrap(), 101);
+
+        let hm = encode_horse_metadata(301, false, true, Some(5), None);
+        let mut hr = PacketReader::new(&hm);
+        assert_eq!(hr.read_varint().unwrap(), 301);
+        assert_eq!(hr.read_u8().unwrap(), 16);
+        assert_eq!(hr.read_varint().unwrap(), 8);
+        assert!(!hr.read_bool().unwrap());
+        assert_eq!(hr.read_u8().unwrap(), 18);
+        assert_eq!(hr.read_varint().unwrap(), 0);
+        assert_eq!(hr.read_u8().unwrap(), 0x02);
+        assert_eq!(hr.read_u8().unwrap(), 19);
+        assert_eq!(hr.read_varint().unwrap(), 1);
+        assert_eq!(hr.read_varint().unwrap(), 5);
+        assert_eq!(hr.read_u8().unwrap(), 0xFF);
     }
 }

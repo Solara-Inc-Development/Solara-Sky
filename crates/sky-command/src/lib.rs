@@ -102,10 +102,11 @@ pub static BUILTIN_COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "spawnmob",
         aliases: &["summon"],
-        usage: "/spawnmob <pig|cow|sheep|chicken|zombie|skeleton|spider|creeper>",
+        usage: "/spawnmob <pig|cow|sheep|chicken|horse|donkey|mule|zombie|skeleton|spider|creeper>",
         requires_op: false,
         arg_hints: &[
-            "pig", "cow", "sheep", "chicken", "zombie", "skeleton", "spider", "creeper",
+            "pig", "cow", "sheep", "chicken", "horse", "donkey", "mule", "zombie", "skeleton",
+            "spider", "creeper",
         ],
         completes_players: false,
     },
@@ -431,6 +432,8 @@ mod tests {
         let (s2, l2, sub) = complete_command_input("/spawnmob z", false, &[]);
         assert_eq!((s2, l2), (10, 1));
         assert_eq!(sub, vec!["zombie"]);
+        let (_, _, hsub) = complete_command_input("/spawnmob h", false, &[]);
+        assert_eq!(hsub, vec!["horse"]);
 
         let (_, _, op_targets) =
             complete_command_input("/kick Sol", true, &["SolaraAlpha".into(), "Other".into()]);

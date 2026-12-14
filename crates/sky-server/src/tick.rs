@@ -8,15 +8,16 @@ use sky_api::RegionTickSummary;
 use sky_protocol::config_play::{encode_block_update, encode_system_chat};
 use sky_protocol::entities::{
     encode_add_entity, encode_area_effect_cloud_metadata, encode_entity_metadata_ageable,
-    encode_entity_metadata_with_effects, encode_experience_orb_metadata, encode_remove_entities,
-    encode_teleport_entity,
+    encode_entity_metadata_with_effects, encode_experience_orb_metadata,
+    encode_fishing_hook_metadata, encode_remove_entities, encode_set_entity_link,
+    encode_set_passengers, encode_teleport_entity,
 };
 use sky_protocol::generated_packets;
 use sky_protocol::survival::{
     encode_block_destruction, encode_container_set_data, encode_container_set_slot_full,
-    encode_hurt_animation, encode_level_event, encode_remove_mob_effect, encode_set_experience,
-    encode_set_health, encode_set_player_inventory_slot_full, encode_set_time_26_3,
-    encode_take_item_entity, encode_update_mob_effect,
+    encode_hurt_animation, encode_level_event, encode_move_vehicle, encode_remove_mob_effect,
+    encode_set_experience, encode_set_health, encode_set_player_inventory_slot_full,
+    encode_set_time_26_3, encode_take_item_entity, encode_update_mob_effect,
 };
 use sky_world::farming::{inspect_crop_state, is_farmland_state, step_farming_random_tick};
 use sky_world::terrain::worker_threads;
@@ -426,6 +427,72 @@ pub fn run_parallel_region_tick(
         state.world.broadcast_all(
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(proj.entity_id, proj.position, 0.0, 0.0, false),
+        );
+    }
+    for veh in outcome.moved_vehicles {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(veh.entity_id, veh.position, veh.yaw_deg, 0.0, true),
+        );
+        for &pid in &veh.passengers {
+            state.world.send_direct(
+                pid,
+                generated_packets::play::clientbound::MOVE_VEHICLE,
+                encode_move_vehicle(veh.position, veh.yaw_deg, 0.0),
+            );
+        }
+    }
+    for (dpos, next_st) in outcome.detector_updates {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BLOCK_UPDATE,
+            encode_block_update(dpos.0, dpos.1, dpos.2, next_st),
+        );
+    }
+    for (_pid, vid) in outcome.ejected_players {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_PASSENGERS,
+            encode_set_passengers(vid, &[]),
+        );
+    }
+    for (fid, hooked_eid, biting) in outcome.hook_meta_updates {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_fishing_hook_metadata(fid, hooked_eid, biting),
+        );
+    }
+    for hook in outcome.hook_moved {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(hook.entity_id, hook.position, 0.0, 0.0, false),
+        );
+        if hook.is_biting() {
+            crate::sounds::broadcast_fishing_bite_sound(&state.world, hook.position);
+        }
+    }
+    for (mid, mpos) in outcome.unleashed_mobs {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_LINK,
+            encode_set_entity_link(mid, 0),
+        );
+        let drop_eid = state
+            .next_entity_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let drop = state.world.spawn_item_drop(
+            drop_eid,
+            sky_data::generated_items::id::LEAD,
+            1,
+            [mpos[0], mpos[1] + 0.5, mpos[2]],
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                drop.entity_id,
+                drop.uuid,
+                sky_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                drop.position,
+                0.0,
+                0.0,
+            ),
         );
     }
     for (_tid, pos, _lingering, _potion_id, argb) in outcome.potion_impacts {
