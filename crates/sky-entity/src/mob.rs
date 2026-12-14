@@ -97,6 +97,30 @@ impl MobKind {
             Self::Creeper => (item_id::GUNPOWDER, 2),
         }
     }
+
+    /// Vanilla XP points dropped when an adult mob of this kind is killed.
+    pub const fn death_xp(self) -> i32 {
+        match self {
+            Self::Zombie | Self::Skeleton | Self::Spider | Self::Creeper => 5,
+            Self::Pig | Self::Cow | Self::Sheep | Self::Chicken => 2,
+        }
+    }
+
+    pub const fn is_breedable(self) -> bool {
+        matches!(self, Self::Pig | Self::Cow | Self::Sheep | Self::Chicken)
+    }
+
+    /// Checks whether `item` is Vanilla breeding food for this passive animal.
+    pub const fn is_breeding_food(self, item: u32) -> bool {
+        match self {
+            Self::Cow | Self::Sheep => item == item_id::WHEAT,
+            Self::Pig => {
+                item == item_id::CARROT || item == item_id::POTATO || item == item_id::BEETROOT
+            }
+            Self::Chicken => item == item_id::WHEAT_SEEDS || item == item_id::BEETROOT_SEEDS,
+            _ => false,
+        }
+    }
 }
 
 /// Active server-side mob ticked inside its Folia spatial region.
@@ -108,9 +132,20 @@ pub struct WorldMob {
     pub position: [f64; 3],
     pub yaw_deg: f32,
     pub health: f32,
+    pub is_baby: bool,
+    pub grow_up_ticks: u32,
+    pub love_ticks: u16,
+    pub breed_cooldown: u32,
+    pub sheared: bool,
+    pub regrow_wool_ticks: u32,
 }
 
 impl WorldMob {
+    pub const BABY_GROW_TICKS: u32 = 24_000;
+    pub const LOVE_DURATION_TICKS: u16 = 600;
+    pub const BREED_COOLDOWN_TICKS: u32 = 6_000;
+    pub const WOOL_REGROW_TICKS: u32 = 1_200;
+
     pub fn new(entity_id: i32, kind: MobKind, position: [f64; 3]) -> Self {
         Self {
             entity_id,
@@ -119,7 +154,78 @@ impl WorldMob {
             position,
             yaw_deg: 0.0,
             health: kind.max_health(),
+            is_baby: false,
+            grow_up_ticks: 0,
+            love_ticks: 0,
+            breed_cooldown: 0,
+            sheared: false,
+            regrow_wool_ticks: 0,
         }
+    }
+
+    pub fn new_baby(entity_id: i32, kind: MobKind, position: [f64; 3]) -> Self {
+        let mut mob = Self::new(entity_id, kind, position);
+        mob.is_baby = true;
+        mob.grow_up_ticks = Self::BABY_GROW_TICKS;
+        mob
+    }
+
+    /// Feeds breeding food to this passive animal.
+    /// Returns `Some(true)` if adult entered love mode, `Some(false)` if baby growth was accelerated, or `None` if rejected.
+    pub fn try_feed_breeding_food(&mut self, item: u32) -> Option<bool> {
+        if !self.kind.is_breeding_food(item) {
+            return None;
+        }
+        if self.is_baby {
+            let reduce = (self.grow_up_ticks / 10).max(200);
+            self.grow_up_ticks = self.grow_up_ticks.saturating_sub(reduce);
+            if self.grow_up_ticks == 0 {
+                self.is_baby = false;
+            }
+            return Some(false);
+        }
+        if self.breed_cooldown > 0 || self.love_ticks > 0 {
+            return None;
+        }
+        self.love_ticks = Self::LOVE_DURATION_TICKS;
+        Some(true)
+    }
+
+    /// Shears an adult unsheared sheep, returning wool count (`1..=3`) when successful.
+    pub fn try_shear(&mut self, rng_seed: u64) -> Option<u8> {
+        if self.kind != MobKind::Sheep || self.is_baby || self.sheared {
+            return None;
+        }
+        self.sheared = true;
+        self.regrow_wool_ticks = Self::WOOL_REGROW_TICKS;
+        Some(1 + ((rng_seed % 3) as u8))
+    }
+
+    /// Advances baby growth, love timer, breeding cooldown, and sheep wool regrowth by 1 tick.
+    /// Returns `true` if visible entity metadata (`is_baby` or `sheared`) changed.
+    pub fn tick_life_timers(&mut self) -> bool {
+        let mut meta_changed = false;
+        if self.is_baby {
+            self.grow_up_ticks = self.grow_up_ticks.saturating_sub(1);
+            if self.grow_up_ticks == 0 {
+                self.is_baby = false;
+                meta_changed = true;
+            }
+        }
+        if self.love_ticks > 0 {
+            self.love_ticks -= 1;
+        }
+        if self.breed_cooldown > 0 {
+            self.breed_cooldown -= 1;
+        }
+        if self.sheared {
+            self.regrow_wool_ticks = self.regrow_wool_ticks.saturating_sub(1);
+            if self.regrow_wool_ticks == 0 {
+                self.sheared = false;
+                meta_changed = true;
+            }
+        }
+        meta_changed
     }
 
     /// Steps deterministic wandering / hostile-pursuit AI for one tick (`50 ms`).

@@ -13,15 +13,15 @@ See [PHASES.md](./PHASES.md) for the per-phase table.
 - `13` modular crates, multi-core `5`-biome Overworld terrain + caves + ores + structures, `24`-section Sky/Block lighting + dynamic Torch/Glowstone light, async Anvil `.mca` saving, Folia-style ticking.
 - Basic survival loop: health/hunger, PvE/PvP, Armor & Shields, Bow/Arrows, `8` mobs, Chests, Furnaces, drops/pickup, `30` recipes, XP, Potion Effects, Beds, Day/Night, Weather, `sky-api` + `.lua` plugins, JSON ACL.
 
-## Stage 1: Fully Playable Survival Game (`Phases 11–18`) — FIRST PRIORITY
+## Stage 1: Fully Playable Survival Game (`Phases 11–18`) — DONE
 - Block hardness, tool tiers, crack stages, item durability, sneak/sprint sync.
-- Real Vanilla container windows (Crafting Table, Chests, Furnaces).
+- Real Vanilla container windows (Crafting Table, Chests, Furnaces, Enchanting Table, Anvil, Grindstone).
 - All `1,200+` Vanilla recipes and block loot loaded at runtime from the admin's local official game data (never stored in this repository).
 - Directional block placement (stairs, slabs, fences, doors, ...), flowing water/lava + buckets.
 - Sound events, skin/cape forwarding, singleplayer loopback mode, seeds & core admin commands.
-- Enchanting, Anvil, Grindstone, crops, bone meal, animal breeding.
+- Enchanting, Anvil, Grindstone, core enchantments, XP orbs, crops, bone meal, animal breeding & shears.
 
-## Stage 2: Beat-the-Game Progression (`Phases 19–25`)
+## Stage 2: Beat-the-Game Progression (`Phases 19–25`) — NEXT STAGE
 - Brewing and all `40` effects; boats, minecarts, horses, fishing.
 - **The Nether** (portals, fortresses, bastions, piglins, **Wither**, beacons, Netherite smithing).
 - **The End** (strongholds, **Ender Dragon**, End Cities, shulkers, **Elytra**).

@@ -196,6 +196,42 @@ pub fn encode_entity_pose_and_flags(entity_id: i32, sneaking: bool, sprinting: b
     encode_entity_metadata_full(entity_id, false, sneaking, sprinting, 300)
 }
 
+/// Encodes bytecode-verified MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `AgeableMob` / `Sheep`:
+/// - Index `16` (`AgeableMob::DATA_BABY_ID`, serializer `8` = `BOOLEAN`)
+/// - Optional index `18` (`Sheep::DATA_WOOL_ID`, serializer `0` = `BYTE`, bit `0x10` = sheared)
+pub fn encode_entity_metadata_ageable(
+    entity_id: i32,
+    is_baby: bool,
+    sheep_sheared: Option<bool>,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16);
+    w.write_varint(entity_id);
+    // Entry 16: DATA_BABY_ID (BOOLEAN serializer = 8)
+    w.write_u8(16);
+    w.write_varint(8);
+    w.write_bool(is_baby);
+    if let Some(sheared) = sheep_sheared {
+        // Entry 18: Sheep DATA_WOOL_ID (BYTE serializer = 0, bit 0x10 = sheared)
+        w.write_u8(18);
+        w.write_varint(0);
+        w.write_u8(if sheared { 0x10 } else { 0x00 });
+    }
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `ExperienceOrb`:
+/// - Index `8` (`ExperienceOrb::DATA_VALUE`, serializer `1` = `INT` / `VarInt`)
+pub fn encode_experience_orb_metadata(entity_id: i32, xp_value: i32) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(12);
+    w.write_varint(entity_id);
+    w.write_u8(8);
+    w.write_varint(1);
+    w.write_varint(xp_value.max(1));
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

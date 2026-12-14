@@ -2,12 +2,19 @@
 
 pub mod container;
 pub mod datapack;
+pub mod enchantments;
 pub mod item_stack;
 pub mod player_inventory;
 pub mod recipes;
 
 pub use container::{ClickMode, MenuKind, WindowSlotView, match_crafting_grid};
 pub use datapack::{RuntimeDataPack, RuntimeRecipe, RuntimeRecipeKind, SmeltStationKind};
+pub use enchantments::{
+    AnvilResult, EnchantingOffers, GrindstoneResult, compute_anvil_output, compute_enchant_offers,
+    compute_grindstone_output, count_bookshelves, ench_id, enchantment_applies_to_item,
+    enchantment_from_name, enchantment_max_level, enchantment_name, enchantments_compatible,
+    roll_enchantments_for_slot,
+};
 pub use item_stack::{ItemStack, ToolCategory, ToolTier};
 pub use player_inventory::PlayerInventory;
 
@@ -176,5 +183,53 @@ mod tests {
         assert_eq!(with_silk, vec![ItemStack::new(item_id::STONE, 1)]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enchanting_anvil_grindstone_and_mending_work_end_to_end() {
+        // 1. Enchanting Table offers scale with bookshelves (0 vs 15) and roll valid tool enchantments
+        let pick = ItemStack::new(item_id::DIAMOND_PICKAXE, 1);
+        let offers_0 = compute_enchant_offers(12345, 0, pick);
+        let offers_15 = compute_enchant_offers(12345, 15, pick);
+        assert!(offers_0.costs[0] >= 1);
+        assert!(offers_15.costs[2] >= 30);
+        assert!(offers_15.clue_enchants[2] >= 0);
+
+        let rolled = roll_enchantments_for_slot(12345, 2, i32::from(offers_15.costs[2]), pick);
+        assert!(!rolled.is_empty());
+
+        // 2. Anvil combines Enchanted Book + damaged pickaxe + custom rename
+        let mut damaged_pick = ItemStack::with_damage(item_id::DIAMOND_PICKAXE, 1, 200);
+        damaged_pick.add_enchantment(ench_id::EFFICIENCY, 2);
+        let mut book = ItemStack::new(item_id::ENCHANTED_BOOK, 1);
+        book.add_enchantment(ench_id::EFFICIENCY, 2);
+        book.add_enchantment(ench_id::MENDING, 1);
+
+        let anvil = compute_anvil_output(damaged_pick, book, "Solara Drill", false).expect("anvil");
+        assert_eq!(anvil.output.enchantment_level(ench_id::EFFICIENCY), 3);
+        assert_eq!(anvil.output.enchantment_level(ench_id::MENDING), 1);
+        assert_eq!(anvil.output.custom_name_str(), Some("Solara Drill"));
+        assert_eq!(anvil.output.repair_cost, 1);
+        assert!(anvil.xp_cost > 0);
+
+        // 3. Mending repairs damaged pickaxe from XP points (2 durability per 1 XP)
+        let mut mend_pick = anvil.output;
+        let (repaired, rem_xp) = mend_pick.apply_mending_xp(10);
+        assert_eq!(repaired, 20);
+        assert_eq!(rem_xp, 0);
+        assert_eq!(mend_pick.damage, 180);
+
+        // 4. Grindstone strips enchantments, resets repair_cost, and refunds XP
+        let grind = compute_grindstone_output(mend_pick, ItemStack::EMPTY).expect("grind");
+        assert!(!grind.output.has_enchantments());
+        assert_eq!(grind.output.repair_cost, 0);
+        assert!(grind.xp_refund > 0);
+
+        // 5. Bookshelf ring count ignores blocked inner gap (16 perimeter - 3 occluded = 13)
+        let shelves =
+            count_bookshelves((0, 64, 0), |shelf, gap| shelf.1 == 64 && gap != (1, 64, 0));
+        assert_eq!(shelves, 13);
+        let max_shelves = count_bookshelves((0, 64, 0), |shelf, _| shelf.1 == 64);
+        assert_eq!(max_shelves, 15);
     }
 }

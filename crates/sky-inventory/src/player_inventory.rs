@@ -1,3 +1,4 @@
+use crate::enchantments::ench_id;
 use crate::item_stack::ItemStack;
 use crate::recipes::find_recipe;
 use sky_data::generated_items::id as item_id;
@@ -133,10 +134,10 @@ impl PlayerInventory {
         }
         let max_stack = stack.max_stack_size();
 
-        // 1. Merge into matching undamaged partial stacks
-        if stack.damage == 0 && max_stack > 1 {
+        // 1. Merge into matching un-enchanted, undamaged, unnamed partial stacks
+        if !stack.has_metadata() && max_stack > 1 {
             for slot in &mut self.main {
-                if slot.item_id == stack.item_id && slot.damage == 0 && slot.count < max_stack {
+                if slot.item_id == stack.item_id && !slot.has_metadata() && slot.count < max_stack {
                     let space = max_stack - slot.count;
                     let moved = space.min(stack.count);
                     slot.count += moved;
@@ -148,11 +149,11 @@ impl PlayerInventory {
             }
         }
 
-        // 2. Fill empty slots
+        // 2. Fill empty slots (preserving enchantments, damage, repair_cost & custom_name)
         for slot in &mut self.main {
             if slot.is_empty() {
                 let moved = max_stack.min(stack.count);
-                *slot = ItemStack::with_damage(stack.item_id, moved, stack.damage);
+                *slot = stack.with_count(moved);
                 stack.count -= moved;
                 if stack.count == 0 {
                     return ItemStack::EMPTY;
@@ -173,23 +174,45 @@ impl PlayerInventory {
     pub fn equip_armor(&mut self, piece: ItemStack) -> Option<(usize, ItemStack)> {
         let (armor_idx, _) = piece.armor_slot_and_defense()?;
         let prev = self.armor[armor_idx];
-        self.armor[armor_idx] = ItemStack::with_damage(piece.item_id, 1, piece.damage);
+        self.armor[armor_idx] = piece.with_count(1);
         Some((armor_idx, prev))
     }
 
-    /// Applies durability wear to the active main-hand hotbar slot (`0..9`).
-    /// Returns `Some((slot_idx, updated_stack, broke))` when the held item is damageable.
+    /// Applies durability wear to the active main-hand hotbar slot (`0..9`), respecting `Unbreaking`.
+    /// Returns `Some((slot_idx, updated_stack, broke))` when the held item actually lost durability.
     pub fn damage_held_item(&mut self, amount: u16) -> Option<(usize, ItemStack, bool)> {
+        self.damage_held_item_with_roll(amount, 0)
+    }
+
+    pub fn damage_held_item_with_roll(
+        &mut self,
+        amount: u16,
+        roll_0_to_99: u8,
+    ) -> Option<(usize, ItemStack, bool)> {
         let idx = self.selected_hotbar.min(HOTBAR_SLOTS - 1);
+        if self.main[idx].unbreaking_negates_damage(roll_0_to_99, false) {
+            return None;
+        }
         let broke = self.main[idx].apply_durability_loss(amount)?;
         Some((idx, self.main[idx], broke))
     }
 
-    /// Applies durability wear to all equipped armor pieces (`36..40` wire slots).
-    /// Returns `(wire_slot, updated_stack, broke)` for each worn piece.
+    /// Applies durability wear to all equipped armor pieces (`36..40` wire slots), respecting `Unbreaking`.
+    /// Returns `(wire_slot, updated_stack, broke)` for each worn piece that lost durability.
     pub fn damage_armor_pieces(&mut self, amount: u16) -> Vec<(usize, ItemStack, bool)> {
+        self.damage_armor_pieces_with_roll(amount, 0)
+    }
+
+    pub fn damage_armor_pieces_with_roll(
+        &mut self,
+        amount: u16,
+        roll_base: u8,
+    ) -> Vec<(usize, ItemStack, bool)> {
         let mut updates = Vec::new();
         for (idx, piece) in self.armor.iter_mut().enumerate() {
+            if piece.unbreaking_negates_damage(roll_base.wrapping_add((idx as u8) * 29), true) {
+                continue;
+            }
             if let Some(broke) = piece.apply_durability_loss(amount) {
                 updates.push((36 + idx, *piece, broke));
             }
@@ -204,5 +227,56 @@ impl PlayerInventory {
             .filter_map(|s| s.armor_slot_and_defense().map(|(_, pts)| pts))
             .sum::<u8>()
             .min(20)
+    }
+
+    /// Total Enchantment Protection Factor (`EPF`, capped at `20` = `80%` extra damage mitigation) from `Protection`.
+    pub fn total_protection_epf(&self) -> u8 {
+        self.armor
+            .iter()
+            .map(|s| s.enchantment_level(ench_id::PROTECTION))
+            .sum::<u8>()
+            .min(20)
+    }
+
+    /// Combined fall-damage EPF (`Protection` + `3 * Feather Falling` on boots, capped at `20` = `80%` mitigation).
+    pub fn fall_protection_epf(&self) -> u8 {
+        let prot = self.total_protection_epf();
+        let ff = self.armor[0]
+            .enchantment_level(ench_id::FEATHER_FALLING)
+            .saturating_mul(3);
+        prot.saturating_add(ff).min(20)
+    }
+
+    /// Repairs damaged worn armor / held / offhand items with `Mending` using `xp_points`.
+    /// Returns `(remaining_xp_points, updated_wire_slots)` where `wire_slots` uses player inventory slot IDs (`0..9` hotbar, `36..40` armor, `40` offhand).
+    pub fn apply_mending_xp(&mut self, mut xp_points: i32) -> (i32, Vec<(usize, ItemStack)>) {
+        let mut updated = Vec::new();
+        if xp_points <= 0 {
+            return (xp_points, updated);
+        }
+        let sel = self.selected_hotbar.min(HOTBAR_SLOTS - 1);
+        let (repaired, rem) = self.main[sel].apply_mending_xp(xp_points);
+        if repaired > 0 {
+            xp_points = rem;
+            updated.push((sel, self.main[sel]));
+        }
+        if xp_points > 0 {
+            let (repaired, rem) = self.offhand.apply_mending_xp(xp_points);
+            if repaired > 0 {
+                xp_points = rem;
+                updated.push((40, self.offhand));
+            }
+        }
+        for (idx, piece) in self.armor.iter_mut().enumerate() {
+            if xp_points <= 0 {
+                break;
+            }
+            let (repaired, rem) = piece.apply_mending_xp(xp_points);
+            if repaired > 0 {
+                xp_points = rem;
+                updated.push((36 + idx, *piece));
+            }
+        }
+        (xp_points, updated)
     }
 }

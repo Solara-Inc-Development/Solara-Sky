@@ -7,8 +7,9 @@
 ## 1. Core Security Architecture
 
 ### 1.1 Zero-Panic Untrusted Input Parsing
-- `sky-protocol` enforces bounded `VarInt`/`VarLong` decoding (maximum `5` / `10` bytes), bounded UTF-8 string lengths, bounded byte-array allocations, and recursion-depth-limited network NBT parsing.
+- `sky-protocol` enforces bounded `VarInt`/`VarLong` decoding (maximum `5` / `10` bytes), bounded UTF-8 string lengths (including Anvil `RENAME_ITEM` `50`-char cap), bounded byte-array allocations, bounded `LpVec3` entity interaction decoding, and recursion-depth-limited network NBT parsing.
 - Production packet, NBT, chunk, `.lua` script, and config decoders return typed `Result` errors (`thiserror`) rather than panicking via `.unwrap()` / `.expect()`, ensuring malformed frames disconnect only the offending socket without affecting server uptime.
+- Server-authoritative container and progression checks validate Enchanting Table offer indices, XP levels, Lapis counts, Anvil XP costs, Grindstone slot bounds, and entity interaction reach before mutating inventory or world state.
 
 ### 1.2 Frame Bounds, Decompression Caps & Rate Limiting
 - Maximum wire frame size is capped (`max_packet_bytes` in `solara-sky.toml`, bounded by `MAX_WIRE_FRAME_BYTES`) before allocation.

@@ -1,11 +1,11 @@
 # FEATURES.md — Solara-Sky Feature Matrix
 
 > **Target Minecraft Version:** Java Edition **`26.3`** (*Wilderness Bound*, Protocol **`777`**)  
-> **Current Baseline:** `Phase 17 Complete`
+> **Current Baseline:** `Stage 1 Complete (Phases 0–18)`
 
 ---
 
-## 1. Implemented & Verified Features (`Phases 0–17`)
+## 1. Implemented & Verified Features (`Phases 0–18`)
 
 ### Networking, Auth & Proxy Support
 - [x] Server List Ping (`Status` JSON + latency `Ping`/`Pong` + plugin MOTD hook)
@@ -41,6 +41,7 @@
 - [x] **Phase 15 Fluids, Buckets, Drowning & Fire/Lava Damage:** Deduplicated `FluidTickQueue` driving cellular Water (`5`-tick) and Lava (`30`-tick) flow (`0..7` + falling `8`) with 4-block shortest-path `slope_distance` lookahead, infinite water source formation, lava+water -> `cobblestone`/`stone`/`obsidian` generation, fragile block wash-away, fire spread & rain extinguishment, `bucket`/`water_bucket`/`lava_bucket`/`flint_and_steel` in `USE_ITEM_ON` & `USE_ITEM` (plus `waterlogged` fill/empty & water retention on break), emissive `lava`/`fire` (`15`) & `soul_fire` (`10`) block light, underwater `air_supply` (`300` ticks) + armorless drowning, lava/fire burning & water extinguishment synced via `SET_ENTITY_DATA` (`0x65`)
 - [x] **Phase 16 Server Sound Dispatch & Skin Profile Forwarding:** Bytecode-verified MC `26.3` `SoundSource` (`0..=10`), `s2c::SOUND` (`0x77`), and `s2c::SOUND_ENTITY` (`0x76`) (`Holder<SoundEvent>` registry IDs from `sky_data::generated_sounds`) dispatched across material-grouped block breaks/places (`stone`, `grass`, `gravel`, `sand`, `snow`, `glass`, `wool`, `wood`, `metal`), `1.8`-block stride ground footsteps, melee/arrow/zombie/fall/fluid hurt sounds, food eating, Chest open, Wooden/Iron Door toggle, Bow shooting, and Bucket fill/empty, alongside Mojang `textures` profile property forwarding in `PLAYER_INFO_UPDATE` (`0x47`)
 - [x] **Phase 17 Singleplayer Loopback, World Seeds & Core Admin Commands:** `--singleplayer-local <port>` (`127.0.0.1` bind, owner auto-op, graceful Anvil save & shutdown on client exit), `--world <path>`, `--seed <seed>`, `level-seed` in `server.properties`, `Difficulty` (`CHANGE_DIFFICULTY` `0x0A` + Peaceful hostile mob suppression), and `/seed`, `/difficulty`, `/gamemode`, `/tp`, `/give`, `/kill` targeting support
+- [x] **Phase 18 Enchanting Table, Anvil, Grindstone, Core Enchantments, XP Orbs, Farming & Animal Breeding:** Enchanting Table (`menu_type=13`, `5x5x2` bookshelf ring power `0..=15`, Lapis + level cost, seed-based 3-offer generation, `CONTAINER_SET_DATA` slots `0..=9`, `CONTAINER_BUTTON_CLICK` `0x11`), Anvil (`menu_type=8`, item combining, material repair, Enchanted Book application, `RENAME_ITEM` `0x31` custom naming, prior-work penalty + `CONTAINER_SET_DATA` XP cost & `12%` degradation), Grindstone (`menu_type=15`, disenchant + combine repair + XP orb refund), full MC `26.3` `DATA_COMPONENT_TYPE` wire sync (`damage=3`, `custom_name=6`, `enchantments=13`, `repair_cost=19`, `stored_enchantments=45`), 9 core enchantments (`Efficiency`, `Fortune`, `Silk Touch`, `Unbreaking`, `Mending`, `Sharpness`, `Protection`, `Power`, `Feather Falling`) + `/enchant`, magnetic `WorldXpOrb` (`EXPERIENCE_ORB` `entity_type=50`, `DATA_VALUE` index `8`), Hoe tilling + farmland water hydration (`±4` box) & dry reversion, `wheat`/`carrots`/`potatoes`/`beetroots` planting, random-tick crop growth & Bone Meal (`LEVEL_EVENT(1505)`), animal breeding (`INTERACT` `0x1A` + `ENTITY_EVENT(18)` hearts + baby mobs `DATA_BABY_ID` index `16` + 20-min growth), and Sheep `shears` wool harvesting (`DATA_WOOL_ID` index `18`)
 
 ### Server Administration & Plugins
 - [x] Folia-style regionized tick scheduler + `/tps` (`5s`/`1m` TPS & avg/`p95` MSPT profiler)
@@ -51,13 +52,13 @@
 
 ## 2. Partially Implemented Mechanics (Scoped for Upcoming Phases)
 
-- **Ambient Music / Disc / Dimension Sounds:** Core gameplay `SOUND` / `SOUND_ENTITY` triggers are dispatched; weather thunder, jukebox records, and Nether/End ambience are tracked in later stages (`Phases 17–24`).
+- **Ambient Music / Disc / Dimension Sounds:** Core gameplay `SOUND` / `SOUND_ENTITY` triggers are dispatched; weather thunder, jukebox records, and Nether/End ambience are tracked in later stages (`Phases 19–24`).
 
 ---
 
-## 3. Planned Features (`Phases 17–45`)
+## 3. Planned Features (`Phases 19–45`)
 
-See [PHASES.md](./PHASES.md) and [ROADMAP.md](./ROADMAP.md) for the complete `35`-phase, 6-stage plan. **Stage 1 (`Phases 11–18`)** makes the server fully playable first (mining/durability, real container windows, all Vanilla recipes, block shapes, fluids, sounds, singleplayer loopback, enchanting & farming). Later stages cover Enchanting/Anvils, full Redstone + Pistons/Hoppers/TNT, Farming/Breeding/Fishing, Boats/Minecarts/Mounts/Elytra, Brewing (`40` effects), The Nether + Wither, The End + Ender Dragon, all `50+` Overworld/Cave biomes, Villages/Trading/Raids, Monuments/Ancient Cities (`Warden`)/Trial Chambers (`Mace`), Advancements/Scoreboards/Loot Tables, and extreme SIMD/Folia optimization.
+See [PHASES.md](./PHASES.md) and [ROADMAP.md](./ROADMAP.md) for the complete `46`-phase, 7-stage plan. **Stage 0 (`Phases 0–10`)** and **Stage 1 (`Phases 11–18`)** are now **complete**, delivering a fully playable survival server. **Stage 2 (`Phases 19–25`)** covers Brewing (`40` effects), Boats/Minecarts/Horses/Fishing, The Nether + Wither, The End + Ender Dragon, Elytra, and Advancements/Hardcore/Spectator, followed by Redstone + Pistons/Hoppers/TNT (`Stage 3`), all `50+` biomes/Villages/Raids/Monuments/Warden/Trial Chambers (`Stage 4`), complete entities/utility blocks/Creative/Brigadier/WASM SDK (`Stage 5`), and extreme SIMD/Folia optimization (`Stage 6`).
 
 ---
 

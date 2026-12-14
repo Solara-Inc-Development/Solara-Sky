@@ -85,6 +85,7 @@ pub fn sound_group_for_block_name(bare: &str) -> BlockSoundGroup {
         || bare == "wheat"
         || bare == "carrots"
         || bare == "potatoes"
+        || bare == "beetroots"
         || bare == "sugar_cane"
     {
         GRASS_SOUNDS
@@ -337,6 +338,116 @@ pub fn broadcast_mob_hurt_sound(world: &LiveWorld, mob_eid: i32) {
         world,
         sound_id::ENTITY_GENERIC_HURT,
         SoundSource::Hostile,
+        mob_eid,
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_enchant_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::BLOCK_ENCHANTMENT_TABLE_USE,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_anvil_use_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::BLOCK_ANVIL_USE,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_anvil_destroy_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::BLOCK_ANVIL_DESTROY,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_grindstone_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::BLOCK_GRINDSTONE_USE,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_xp_pickup_sound(world: &LiveWorld, player_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_EXPERIENCE_ORB_PICKUP,
+        SoundSource::Players,
+        player_eid,
+        0.2,
+        0.95,
+    );
+}
+
+pub fn broadcast_levelup_sound(world: &LiveWorld, player_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_PLAYER_LEVELUP,
+        SoundSource::Players,
+        player_eid,
+        0.75,
+        1.0,
+    );
+}
+
+pub fn broadcast_hoe_till_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ITEM_HOE_TILL,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_crop_plant_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ITEM_CROP_PLANT,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_bone_meal_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ITEM_BONE_MEAL_USE,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_sheep_shear_sound(world: &LiveWorld, mob_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_SHEEP_SHEAR,
+        SoundSource::Players,
         mob_eid,
         1.0,
         1.0,

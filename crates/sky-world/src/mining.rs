@@ -56,16 +56,18 @@ pub fn block_hardness(state_id: u32) -> Option<f32> {
         "air" | "cave_air" | "void_air" | "water" | "lava" => None,
         "bedrock" | "barrier" | "end_portal_frame" | "command_block" | "structure_block" => None,
         "torch" | "wall_torch" | "short_grass" | "tall_grass" | "dandelion" | "poppy"
-        | "sugar_cane" | "dead_bush" | "fire" => Some(0.0),
+        | "sugar_cane" | "dead_bush" | "fire" | "wheat" | "carrots" | "potatoes" | "beetroots" => {
+            Some(0.0)
+        }
         "oak_leaves" | "spruce_leaves" | "birch_leaves" | "red_bed" | "white_bed" => Some(0.2),
         "glass" | "glowstone" => Some(0.3),
         "ladder" | "cactus" => Some(0.4),
         "dirt" | "sand" | "red_sand" | "snow_block" | "coarse_dirt" => Some(0.5),
         "grass_block" | "gravel" | "clay" | "farmland" => Some(0.6),
         "white_wool" | "red_wool" | "sandstone" => Some(0.8),
-        "stone" | "granite" | "diorite" | "andesite" => Some(1.5),
+        "stone" | "granite" | "diorite" | "andesite" | "bookshelf" => Some(1.5),
         "cobblestone" | "mossy_cobblestone" | "oak_planks" | "spruce_planks" | "birch_planks"
-        | "oak_log" | "spruce_log" | "birch_log" | "oak_fence" => Some(2.0),
+        | "oak_log" | "spruce_log" | "birch_log" | "oak_fence" | "grindstone" => Some(2.0),
         "crafting_table" | "chest" => Some(2.5),
         "deepslate" | "coal_ore" | "iron_ore" | "gold_ore" | "diamond_ore" | "lapis_ore"
         | "redstone_ore" | "emerald_ore" | "copper_ore" | "oak_door" => Some(3.0),
@@ -78,7 +80,8 @@ pub fn block_hardness(state_id: u32) -> Option<f32> {
         | "deepslate_redstone_ore"
         | "deepslate_emerald_ore"
         | "deepslate_copper_ore" => Some(4.5),
-        "iron_block" | "diamond_block" | "raw_iron_block" | "raw_gold_block" => Some(5.0),
+        "iron_block" | "diamond_block" | "raw_iron_block" | "raw_gold_block"
+        | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil" => Some(5.0),
         "obsidian" | "crying_obsidian" | "netherite_block" => Some(50.0),
         _ => {
             if short.contains("deepslate_") && short.ends_with("_ore") {
@@ -162,12 +165,27 @@ pub fn can_harvest_block(state_id: u32, held_tool: HarvestTool, held_tier: Harve
     held_tool == spec.preferred_tool && held_tier >= spec.min_tier
 }
 
-/// Computes Vanilla per-tick (`50 ms`) mining progress increment (`0.0..=1.0+`).
+/// Computes Vanilla per-tick (`50 ms`) mining progress increment (`0.0..=1.0+`),
+/// including `Efficiency` enchantment (`+(level^2 + 1)` speed bonus on matching tool).
 pub fn mining_progress_per_tick(
     state_id: u32,
     held_tool: HarvestTool,
     held_tier: HarvestTier,
     tool_speed: f32,
+    on_ground: bool,
+    in_water: bool,
+) -> Option<f32> {
+    mining_progress_per_tick_enchanted(
+        state_id, held_tool, held_tier, tool_speed, 0, on_ground, in_water,
+    )
+}
+
+pub fn mining_progress_per_tick_enchanted(
+    state_id: u32,
+    held_tool: HarvestTool,
+    held_tier: HarvestTier,
+    tool_speed: f32,
+    efficiency_level: u8,
     on_ground: bool,
     in_water: bool,
 ) -> Option<f32> {
@@ -178,7 +196,12 @@ pub fn mining_progress_per_tick(
     let spec = block_harvest_spec(state_id);
     let mut speed = if spec.preferred_tool != HarvestTool::None && held_tool == spec.preferred_tool
     {
-        tool_speed.max(1.0)
+        let mut s = tool_speed.max(1.0);
+        if efficiency_level > 0 {
+            let e = f32::from(efficiency_level);
+            s += e * e + 1.0;
+        }
+        s
     } else if held_tool == HarvestTool::Sword
         && block_registry_id_by_state(state_id).is_some_and(|(_, n)| n.ends_with("_leaves"))
     {
@@ -207,8 +230,28 @@ pub fn expected_break_ticks(
     on_ground: bool,
     in_water: bool,
 ) -> Option<u32> {
-    let inc = mining_progress_per_tick(
-        state_id, held_tool, held_tier, tool_speed, on_ground, in_water,
+    expected_break_ticks_enchanted(
+        state_id, held_tool, held_tier, tool_speed, 0, on_ground, in_water,
+    )
+}
+
+pub fn expected_break_ticks_enchanted(
+    state_id: u32,
+    held_tool: HarvestTool,
+    held_tier: HarvestTier,
+    tool_speed: f32,
+    efficiency_level: u8,
+    on_ground: bool,
+    in_water: bool,
+) -> Option<u32> {
+    let inc = mining_progress_per_tick_enchanted(
+        state_id,
+        held_tool,
+        held_tier,
+        tool_speed,
+        efficiency_level,
+        on_ground,
+        in_water,
     )?;
     if inc >= 1.0 {
         Some(0)

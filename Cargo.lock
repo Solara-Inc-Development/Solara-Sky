@@ -1555,6 +1555,7 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "flate2",
  "rayon",
+ "sky-data",
  "sky-protocol",
  "thiserror",
 ]

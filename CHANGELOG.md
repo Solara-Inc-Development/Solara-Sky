@@ -4,7 +4,18 @@ All notable milestones, architectural additions, and verified changes in `Solara
 
 ---
 
-## [Phase 17 — Singleplayer Loopback (`--singleplayer-local`), World Seeds & Admin Commands] — 2026-12-09
+## [Phase 18 — Stage 1 Finale: Enchanting Table, Anvil, Grindstone, Core Enchantments, XP Orbs, Farming & Animal Breeding] — 2026-12-14
+### Added
+- Added `crates/sky-inventory/src/enchantments.rs` implementing exact MC `26.3` `minecraft:enchantment` registry IDs (`0..=42`), `5x5x2` bookshelf ring power calculation (`0..=15` with inner-ring air-gap verification), deterministic seed-based Enchanting Table 3-offer generation, Anvil combining/material repair/enchanted book application/renaming + prior-work penalty (`compute_anvil_output`), and Grindstone disenchant/repair + XP refund (`compute_grindstone_output`).
+- Upgraded `ItemStack` in `crates/sky-inventory/src/item_stack.rs` as zero-allocation `Copy` with inline `enchants: [(u8, u8); 8]`, `custom_name: [u8; 50]`, `repair_cost: u8`, `Unbreaking` wear negation, `Mending` XP-to-durability repair, `Sharpness` melee bonus, and crop food values; extended `MenuKind` & `WindowSlotView` in `container.rs` for `Anvil` (`8`), `Enchantment` (`13`), and `Grindstone` (`15`) plus fallback recipes (`enchanting_table`, `bookshelf`, `anvil`, `grindstone`, `shears`, hoes, `bread`, `bone_meal`).
+- Added full MC `26.3` `DATA_COMPONENT_TYPE` item wire serialization (`damage=3`, `custom_name=6`, `enchantments=13`, `repair_cost=19`, `stored_enchantments=45`), `c2s::CONTAINER_BUTTON_CLICK` (`0x11`), `c2s::RENAME_ITEM` (`0x31`), `c2s::INTERACT` (`0x1A` with `LpVec3` decoding), `s2c::ENTITY_EVENT` (`0x22`), `encode_entity_metadata_ageable` (`DATA_BABY_ID=16`, Sheep `DATA_WOOL_ID=18`), and `encode_experience_orb_metadata` (`DATA_VALUE=8`) in `crates/sky-protocol`.
+- Added `crates/sky-entity/src/xp_orb.rs` (`WorldXpOrb`, `entity_type=50`, 8-block magnetic homing + 1.45-block collection), extended `WorldMob` (`is_baby`, `grow_up_ticks`, `love_ticks`, `breed_cooldown`, `sheared`, `regrow_wool_ticks`, breeding food checks, shearing), and added `Protection`/`Feather Falling` EPF mitigation in `vitals.rs` and `Power` arrow scaling in `sky-projectile`.
+- Added `crates/sky-world/src/farming.rs` (hoe tilling, `±4` water hydration & dry reversion, `wheat`/`carrots`/`potatoes`/`beetroots` planting, random-tick crop growth, Bone Meal acceleration, `Fortune` crop & ore multipliers, `ore_mining_xp`), `Efficiency` mining speed in `mining.rs`, and Anvil/Grindstone directional placement in `placement.rs`.
+- Wired Enchanting Table, Anvil (`12%` degradation), Grindstone, `/enchant` (plus Brigadier Tab completion in `sky-command`), `INTERACT` breeding/shearing, magnetic XP orbs + Mending repair, and Folia random-tick farming into `sky-server`, expanding automated tests to **`60/60`** passing (`0` warnings).
+
+---
+
+## [Phase 17 — Singleplayer Loopback (`--singleplayer-local`), World Seeds & Admin Commands] — 2026-12-09 (`d96ac7f`)
 ### Added
 - Added `--singleplayer-local <port>` (strict `127.0.0.1` loopback bind, automatic first-player owner op grant, and graceful Anvil world save + shutdown when the local client disconnects), `--world <path>` world directory override, and `--seed <seed>` CLI override in `crates/sky-server/src/{main.rs,net.rs}`.
 - Added `level-seed` support in `ServerProperties` (`parse_world_seed` supporting empty default, signed 64-bit integer seeds, and deterministic FNV-1a string hashing) and wired `LiveWorld::load_or_generate_with_config` so `PlayLoginS2c`, `RespawnS2c`, and `/seed` report the active world seed.

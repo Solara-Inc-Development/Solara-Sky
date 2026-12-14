@@ -3,11 +3,18 @@ use bytes::Bytes;
 use rayon::prelude::*;
 use sky_block_entity::{COOK_DURATION_TICKS, ChestBlockEntity, FurnaceBlockEntity};
 use sky_effects::PlayerEffects;
-use sky_entity::{MobKind, PlayerVitals, WorldItemDrop, WorldMob, compute_melee_knockback};
-use sky_inventory::{ClickMode, ItemStack, MenuKind, PlayerInventory, WindowSlotView};
+use sky_entity::{
+    MobKind, PlayerVitals, WorldItemDrop, WorldMob, WorldXpOrb, compute_melee_knockback,
+};
+use sky_inventory::{
+    ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
+    compute_anvil_output, compute_enchant_offers, compute_grindstone_output, count_bookshelves,
+    roll_enchantments_for_slot,
+};
 use sky_projectile::WorldArrow;
 use sky_protocol::config_play::{Difficulty, GameMode};
 use sky_protocol::packets::ProfileProperty;
+use sky_protocol::survival::WireItemStack;
 use sky_world::anvil::{AnvilRegion, region_coords, region_file_path};
 use sky_world::fluids::{
     FIRE_TICK_DELAY, FluidTickQueue, fluid_at, is_fire, is_lava, is_water_or_waterlogged,
@@ -52,6 +59,22 @@ pub struct ActiveMining {
     pub last_stage: Option<u8>,
 }
 
+/// Converts an internal `ItemStack` to a zero-alloc `WireItemStack` carrying MC `26.3` components.
+pub fn to_wire_item(st: &ItemStack) -> WireItemStack<'_> {
+    if st.is_empty() {
+        return WireItemStack::EMPTY;
+    }
+    WireItemStack {
+        item_id: st.item_id,
+        count: st.count,
+        damage: st.damage,
+        repair_cost: st.repair_cost,
+        enchantments: st.enchantments_slice(),
+        stored_enchantments: st.is_enchanted_book(),
+        custom_name: st.custom_name_str(),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct OpenContainerState {
     pub container_id: i32,
@@ -60,6 +83,13 @@ pub struct OpenContainerState {
     pub block_pos: Option<(i32, i32, i32)>,
     pub partner_pos: Option<(i32, i32, i32)>,
     pub craft_grid: [ItemStack; 9],
+    pub station_slots: [ItemStack; 3],
+    pub anvil_rename: String,
+    pub anvil_cost: i32,
+    pub anvil_right_consumed: u8,
+    pub enchant_bookshelves: u8,
+    pub enchant_offers: EnchantingOffers,
+    pub grindstone_xp_refund: i32,
     pub carried: ItemStack,
     pub drag_slots: Vec<usize>,
     pub drag_button: u8,
@@ -74,6 +104,13 @@ impl Default for OpenContainerState {
             block_pos: None,
             partner_pos: None,
             craft_grid: [ItemStack::EMPTY; 9],
+            station_slots: [ItemStack::EMPTY; 3],
+            anvil_rename: String::new(),
+            anvil_cost: 0,
+            anvil_right_consumed: 0,
+            enchant_bookshelves: 0,
+            enchant_offers: EnchantingOffers::default(),
+            grindstone_xp_refund: 0,
             carried: ItemStack::EMPTY,
             drag_slots: Vec::new(),
             drag_button: 0,
@@ -102,6 +139,59 @@ pub struct ConnectedPlayer {
     pub effects: PlayerEffects,
     pub bed_spawn: Option<[f64; 3]>,
     pub step_distance: f64,
+    pub enchantment_seed: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContainerClickOutcome {
+    pub state_id: i32,
+    pub slots: Vec<ItemStack>,
+    pub carried: ItemStack,
+    pub drops: Vec<ItemStack>,
+    pub extra_data: Vec<(i16, i16)>,
+    pub xp_vitals: Option<PlayerVitals>,
+    pub spawn_xp_orb: Option<([f64; 3], i32)>,
+    pub anvil_used: Option<((i32, i32, i32), Option<u32>)>,
+    pub grindstone_used: Option<(i32, i32, i32)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnchantButtonOutcome {
+    pub container_id: i32,
+    pub state_id: i32,
+    pub slots: Vec<ItemStack>,
+    pub carried: ItemStack,
+    pub extra_data: Vec<(i16, i16)>,
+    pub vitals: PlayerVitals,
+    pub table_pos: (i32, i32, i32),
+}
+
+#[derive(Debug, Clone)]
+pub struct AnvilRenameOutcome {
+    pub container_id: i32,
+    pub state_id: i32,
+    pub output_slot: ItemStack,
+    pub cost: i16,
+}
+
+#[derive(Debug, Clone)]
+pub enum MobInteractOutcome {
+    ShearedSheep {
+        mob_id: i32,
+        mob_pos: [f64; 3],
+        wool_count: u8,
+        updated_held: Option<(usize, ItemStack)>,
+    },
+    EnteredLove {
+        mob_id: i32,
+        updated_held: (usize, ItemStack),
+    },
+    FedBaby {
+        mob_id: i32,
+        grew_up: bool,
+        sheared_opt: Option<bool>,
+        updated_held: (usize, ItemStack),
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +210,7 @@ pub struct OpenedContainerSnapshot {
     pub menu: MenuKind,
     pub slots: Vec<ItemStack>,
     pub furnace_data: Option<[i16; 4]>,
+    pub extra_data: Vec<(i16, i16)>,
 }
 
 #[derive(Debug, Default)]
@@ -132,8 +223,14 @@ pub struct FluidWorldTickOutcome {
 #[derive(Debug, Default)]
 pub struct WorldTickOutcome {
     pub moved_mobs: Vec<WorldMob>,
+    pub spawned_babies: Vec<WorldMob>,
+    pub mob_meta_updates: Vec<(i32, bool, Option<bool>)>,
     pub moved_arrows: Vec<WorldArrow>,
     pub arrow_hit_mobs: Vec<(WorldMob, f32, bool)>,
+    pub moved_xp_orbs: Vec<WorldXpOrb>,
+    pub collected_xp_orbs: Vec<(i32, i32)>,
+    pub breed_xp_spawns: Vec<([f64; 3], i32)>,
+    pub levelup_players: Vec<i32>,
     pub xp_updates: Vec<(i32, PlayerVitals)>,
     pub expired_effects: Vec<(i32, u32)>,
     pub healed_players: Vec<(i32, PlayerVitals)>,
@@ -161,6 +258,7 @@ pub struct LiveWorld {
     mobs: RwLock<HashMap<i32, WorldMob>>,
     arrows: RwLock<HashMap<i32, WorldArrow>>,
     item_drops: RwLock<HashMap<i32, WorldItemDrop>>,
+    xp_orbs: RwLock<HashMap<i32, WorldXpOrb>>,
     chests: RwLock<HashMap<(i32, i32, i32), ChestBlockEntity>>,
     furnaces: RwLock<HashMap<(i32, i32, i32), FurnaceBlockEntity>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
@@ -267,6 +365,7 @@ impl LiveWorld {
             mobs: RwLock::new(initial_mobs),
             arrows: RwLock::new(HashMap::new()),
             item_drops: RwLock::new(HashMap::new()),
+            xp_orbs: RwLock::new(HashMap::new()),
             chests: RwLock::new(HashMap::new()),
             furnaces: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
@@ -740,12 +839,50 @@ impl LiveWorld {
         yaw_deg: f32,
         pitch_deg: f32,
     ) -> WorldArrow {
-        let arrow = WorldArrow::from_aim(entity_id, shooter_entity_id, eye_pos, yaw_deg, pitch_deg);
+        self.spawn_arrow_with_power(entity_id, shooter_entity_id, eye_pos, yaw_deg, pitch_deg, 0)
+    }
+
+    pub fn spawn_arrow_with_power(
+        &self,
+        entity_id: i32,
+        shooter_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        power_level: u8,
+    ) -> WorldArrow {
+        let arrow = WorldArrow::from_aim_with_power(
+            entity_id,
+            shooter_entity_id,
+            eye_pos,
+            yaw_deg,
+            pitch_deg,
+            power_level,
+        );
         self.arrows
             .write()
             .expect("arrows lock")
             .insert(entity_id, arrow.clone());
         arrow
+    }
+
+    pub fn snapshot_xp_orbs(&self) -> Vec<WorldXpOrb> {
+        self.xp_orbs
+            .read()
+            .expect("xp_orbs lock")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub fn spawn_xp_orb(&self, entity_id: i32, pos: [f64; 3], xp_value: i32) -> WorldXpOrb {
+        let now_tick = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        let orb = WorldXpOrb::new(entity_id, pos, xp_value, now_tick);
+        self.xp_orbs
+            .write()
+            .expect("xp_orbs lock")
+            .insert(entity_id, orb.clone());
+        orb
     }
 
     pub fn grant_player_xp(&self, entity_id: i32, points: i32) -> Option<(PlayerVitals, bool)> {
@@ -842,16 +979,10 @@ impl LiveWorld {
             p.vitals.last_y = pos[1];
             return hunger_changed.then_some((p.vitals, 0.0));
         }
-        let armor_pts = p.inventory.total_armor_points();
-        let dmg = if armor_pts > 0 && on_ground && p.vitals.fall_distance > 3.25 && vulnerable {
-            let dist = p.vitals.fall_distance;
-            p.vitals.fall_distance = 0.0;
-            p.vitals.last_y = pos[1];
-            p.vitals
-                .apply_damage_with_armor((dist - 3.0).ceil(), armor_pts / 2)
-        } else {
-            p.vitals.update_movement(pos[1], on_ground, vulnerable)
-        };
+        let fall_epf = p.inventory.fall_protection_epf();
+        let dmg = p
+            .vitals
+            .update_movement_with_epf(pos[1], on_ground, vulnerable, fall_epf);
         (dmg > 0.0 || hunger_changed).then_some((p.vitals, dmg))
     }
 
@@ -907,10 +1038,26 @@ impl LiveWorld {
                 (menu, block_pos, None)
             };
 
+        let bookshelves = if effective_menu == MenuKind::Enchantment {
+            let bookshelf_state = generated_blocks::default_state_by_name("minecraft:bookshelf");
+            count_bookshelves(primary_pos, |shelf, gap| {
+                let s_st = self.get_block(shelf.0, shelf.1, shelf.2);
+                let g_st = self.get_block(gap.0, gap.1, gap.2);
+                bookshelf_state.is_some_and(|bs| s_st == bs) && generated_blocks::is_air_state(g_st)
+            })
+        } else {
+            0
+        };
+
         let mut pguard = self.players.write().expect("players lock");
         let p = pguard.get_mut(&entity_id)?;
         let cid = p.next_window_id.clamp(1, 100);
         p.next_window_id = if cid >= 100 { 1 } else { cid + 1 };
+        let init_offers = if effective_menu == MenuKind::Enchantment {
+            compute_enchant_offers(p.enchantment_seed, bookshelves, ItemStack::EMPTY)
+        } else {
+            EnchantingOffers::default()
+        };
         p.container = OpenContainerState {
             container_id: cid,
             state_id: p.container.state_id.wrapping_add(1).max(1),
@@ -918,6 +1065,13 @@ impl LiveWorld {
             block_pos: Some(primary_pos),
             partner_pos,
             craft_grid: [ItemStack::EMPTY; 9],
+            station_slots: [ItemStack::EMPTY; 3],
+            anvil_rename: String::new(),
+            anvil_cost: 0,
+            anvil_right_consumed: 0,
+            enchant_bookshelves: bookshelves,
+            enchant_offers: init_offers,
+            grindstone_xp_refund: 0,
             carried: ItemStack::EMPTY,
             drag_slots: Vec::new(),
             drag_button: 0,
@@ -947,6 +1101,7 @@ impl LiveWorld {
                     menu: effective_menu,
                     slots: view.snapshot_all_slots(),
                     furnace_data: None,
+                    extra_data: Vec::new(),
                 })
             }
             MenuKind::Chest => {
@@ -967,6 +1122,7 @@ impl LiveWorld {
                     menu: effective_menu,
                     slots: view.snapshot_all_slots(),
                     furnace_data: None,
+                    extra_data: Vec::new(),
                 })
             }
             MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
@@ -994,6 +1150,51 @@ impl LiveWorld {
                     menu,
                     slots: view.snapshot_all_slots(),
                     furnace_data: Some(fdata),
+                    extra_data: Vec::new(),
+                })
+            }
+            MenuKind::Enchantment => {
+                let extra = p.container.enchant_offers.to_data_slots().to_vec();
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut p.container.station_slots[..2],
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: extra,
+                })
+            }
+            MenuKind::Anvil | MenuKind::Grindstone => {
+                let extra = if menu == MenuKind::Anvil {
+                    vec![(0, 0)]
+                } else {
+                    Vec::new()
+                };
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut p.container.station_slots[..3],
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: extra,
                 })
             }
             _ => {
@@ -1012,13 +1213,14 @@ impl LiveWorld {
                     menu,
                     slots: view.snapshot_all_slots(),
                     furnace_data: None,
+                    extra_data: Vec::new(),
                 })
             }
         }
     }
 
-    /// Executes `c2s::CONTAINER_CLICK` (`0x12`) with server-authoritative `state_id` tracking.
-    /// Returns `(new_state_id, snapshot_slots, carried_item, dropped_items)`.
+    /// Executes `c2s::CONTAINER_CLICK` (`0x12`) with server-authoritative `state_id` tracking
+    /// across Player, Crafting, Chest, DoubleChest, Furnace/Smoker/BlastFurnace, Enchantment, Anvil & Grindstone.
     pub fn apply_player_container_click(
         &self,
         entity_id: i32,
@@ -1026,11 +1228,10 @@ impl LiveWorld {
         slot_num: i16,
         button_num: i8,
         mode: ClickMode,
-    ) -> Option<(i32, Vec<ItemStack>, ItemStack, Vec<ItemStack>)> {
+    ) -> Option<ContainerClickOutcome> {
         let mut pguard = self.players.write().expect("players lock");
         let p = pguard.get_mut(&entity_id)?;
         if p.container.container_id != container_id {
-            // Resync current open container if client clicked stale container_id
             return None;
         }
         p.container.state_id = p.container.state_id.wrapping_add(1).max(1);
@@ -1039,88 +1240,290 @@ impl LiveWorld {
         let bpos = p.container.block_pos;
         let ppos = p.container.partner_pos;
 
-        let drops = match menu {
-            MenuKind::DoubleChest => {
-                let right_pos = bpos?;
-                let left_pos = ppos?;
-                let mut cguard = self.chests.write().expect("chests lock");
-                let mut combined = [ItemStack::EMPTY; 54];
-                combined[..27].copy_from_slice(&cguard.entry(right_pos).or_default().slots);
-                combined[27..54].copy_from_slice(&cguard.entry(left_pos).or_default().slots);
-                let drops = {
+        let mut extra_data: Vec<(i16, i16)> = Vec::new();
+        let mut xp_vitals: Option<PlayerVitals> = None;
+        let mut spawn_xp_orb: Option<([f64; 3], i32)> = None;
+        let mut anvil_used: Option<((i32, i32, i32), Option<u32>)> = None;
+        let mut grindstone_used: Option<(i32, i32, i32)> = None;
+
+        // Special output slot take for Anvil (slot 2) & Grindstone (slot 2)
+        let mut handled_station_output = false;
+        let mut station_drops = Vec::new();
+        if matches!(menu, MenuKind::Anvil | MenuKind::Grindstone)
+            && slot_num == 2
+            && matches!(
+                mode,
+                ClickMode::Pickup | ClickMode::QuickMove | ClickMode::Throw
+            )
+        {
+            let out_item = p.container.station_slots[2];
+            if !out_item.is_empty() {
+                let creative = p.game_mode == GameMode::Creative;
+                let can_afford = match menu {
+                    MenuKind::Anvil => creative || p.vitals.xp_level >= p.container.anvil_cost,
+                    MenuKind::Grindstone => true,
+                    _ => false,
+                };
+                let can_take = match mode {
+                    ClickMode::Pickup => p.container.carried.is_empty(),
+                    ClickMode::QuickMove | ClickMode::Throw => true,
+                    _ => false,
+                };
+                if can_afford && can_take {
+                    let taken = match mode {
+                        ClickMode::Pickup => {
+                            p.container.carried = out_item;
+                            true
+                        }
+                        ClickMode::QuickMove => {
+                            let rem = p.inventory.insert(out_item);
+                            rem.is_empty()
+                        }
+                        ClickMode::Throw => {
+                            station_drops.push(out_item);
+                            true
+                        }
+                        _ => false,
+                    };
+                    if taken {
+                        handled_station_output = true;
+                        if menu == MenuKind::Anvil {
+                            if !creative {
+                                p.vitals.deduct_levels(p.container.anvil_cost);
+                                xp_vitals = Some(p.vitals);
+                            }
+                            p.container.station_slots[0] = ItemStack::EMPTY;
+                            let consumed = p.container.anvil_right_consumed;
+                            if consumed > 0 && !p.container.station_slots[1].is_empty() {
+                                if p.container.station_slots[1].count <= consumed {
+                                    p.container.station_slots[1] = ItemStack::EMPTY;
+                                } else {
+                                    p.container.station_slots[1].count -= consumed;
+                                }
+                            }
+                            p.container.station_slots[2] = ItemStack::EMPTY;
+                            p.container.anvil_rename.clear();
+                            p.container.anvil_cost = 0;
+                            p.container.anvil_right_consumed = 0;
+                            if let Some(pos) = bpos {
+                                // Vanilla 12% anvil degradation chance in Survival
+                                let degrade_roll = (self.game_time.load(Ordering::Relaxed) as u64
+                                    ^ (entity_id as u64 * 31))
+                                    % 100;
+                                let next_state =
+                                    if !creative && degrade_roll < 12 {
+                                        let cur_st = self.get_block(pos.0, pos.1, pos.2);
+                                        let facing =
+                                            generated_blocks::state_property(cur_st, "facing")
+                                                .unwrap_or("north");
+                                        match generated_blocks::block_by_state_id(cur_st)
+                                            .map(|b| b.name)
+                                        {
+                                            Some("minecraft:anvil") => {
+                                                generated_blocks::default_state_by_name(
+                                                    "minecraft:chipped_anvil",
+                                                )
+                                                .and_then(|s| {
+                                                    generated_blocks::with_state_property(
+                                                        s, "facing", facing,
+                                                    )
+                                                })
+                                            }
+                                            Some("minecraft:chipped_anvil") => {
+                                                generated_blocks::default_state_by_name(
+                                                    "minecraft:damaged_anvil",
+                                                )
+                                                .and_then(|s| {
+                                                    generated_blocks::with_state_property(
+                                                        s, "facing", facing,
+                                                    )
+                                                })
+                                            }
+                                            Some("minecraft:damaged_anvil") => {
+                                                Some(generated_blocks::default_state::AIR)
+                                            }
+                                            _ => None,
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                anvil_used = Some((pos, next_state));
+                            }
+                        } else if menu == MenuKind::Grindstone {
+                            let refund = p.container.grindstone_xp_refund;
+                            p.container.station_slots = [ItemStack::EMPTY; 3];
+                            p.container.grindstone_xp_refund = 0;
+                            if refund > 0 {
+                                spawn_xp_orb = Some((
+                                    [p.position[0], p.position[1] + 0.5, p.position[2]],
+                                    refund,
+                                ));
+                            }
+                            if let Some(pos) = bpos {
+                                grindstone_used = Some(pos);
+                            }
+                        }
+                    }
+                } else {
+                    handled_station_output = true;
+                }
+            } else {
+                handled_station_output = true;
+            }
+        }
+
+        let drops = if handled_station_output {
+            station_drops
+        } else {
+            match menu {
+                MenuKind::DoubleChest => {
+                    let right_pos = bpos?;
+                    let left_pos = ppos?;
+                    let mut cguard = self.chests.write().expect("chests lock");
+                    let mut combined = [ItemStack::EMPTY; 54];
+                    combined[..27].copy_from_slice(&cguard.entry(right_pos).or_default().slots);
+                    combined[27..54].copy_from_slice(&cguard.entry(left_pos).or_default().slots);
+                    let drops = {
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: &mut combined,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
+                    };
+                    cguard
+                        .entry(right_pos)
+                        .or_default()
+                        .slots
+                        .copy_from_slice(&combined[..27]);
+                    cguard
+                        .entry(left_pos)
+                        .or_default()
+                        .slots
+                        .copy_from_slice(&combined[27..54]);
+                    drops
+                }
+                MenuKind::Chest => {
+                    let pos = bpos?;
+                    let mut cguard = self.chests.write().expect("chests lock");
+                    let chest = cguard.entry(pos).or_default();
                     let mut view = WindowSlotView {
                         menu,
                         player_inv: &mut p.inventory,
-                        container_slots: &mut combined,
+                        container_slots: &mut chest.slots,
                         craft_grid: &mut p.container.craft_grid,
                         carried: &mut p.container.carried,
                         drag_slots: &mut p.container.drag_slots,
                         drag_button: &mut p.container.drag_button,
                     };
                     view.apply_click(slot_num, button_num, mode)
-                };
-                cguard
-                    .entry(right_pos)
-                    .or_default()
-                    .slots
-                    .copy_from_slice(&combined[..27]);
-                cguard
-                    .entry(left_pos)
-                    .or_default()
-                    .slots
-                    .copy_from_slice(&combined[27..54]);
-                drops
-            }
-            MenuKind::Chest => {
-                let pos = bpos?;
-                let mut cguard = self.chests.write().expect("chests lock");
-                let chest = cguard.entry(pos).or_default();
-                let mut view = WindowSlotView {
-                    menu,
-                    player_inv: &mut p.inventory,
-                    container_slots: &mut chest.slots,
-                    craft_grid: &mut p.container.craft_grid,
-                    carried: &mut p.container.carried,
-                    drag_slots: &mut p.container.drag_slots,
-                    drag_button: &mut p.container.drag_button,
-                };
-                view.apply_click(slot_num, button_num, mode)
-            }
-            MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
-                let pos = bpos?;
-                let mut fguard = self.furnaces.write().expect("furnaces lock");
-                let furnace = fguard.entry(pos).or_default();
-                let mut fslots = [furnace.input, furnace.fuel, furnace.output];
-                let drops = {
+                }
+                MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
+                    let pos = bpos?;
+                    let mut fguard = self.furnaces.write().expect("furnaces lock");
+                    let furnace = fguard.entry(pos).or_default();
+                    let mut fslots = [furnace.input, furnace.fuel, furnace.output];
+                    let drops = {
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: &mut fslots,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
+                    };
+                    furnace.input = fslots[0];
+                    furnace.fuel = fslots[1];
+                    furnace.output = fslots[2];
+                    drops
+                }
+                MenuKind::Enchantment => {
                     let mut view = WindowSlotView {
                         menu,
                         player_inv: &mut p.inventory,
-                        container_slots: &mut fslots,
+                        container_slots: &mut p.container.station_slots[..2],
                         craft_grid: &mut p.container.craft_grid,
                         carried: &mut p.container.carried,
                         drag_slots: &mut p.container.drag_slots,
                         drag_button: &mut p.container.drag_button,
                     };
                     view.apply_click(slot_num, button_num, mode)
-                };
-                furnace.input = fslots[0];
-                furnace.fuel = fslots[1];
-                furnace.output = fslots[2];
-                drops
-            }
-            _ => {
-                let mut view = WindowSlotView {
-                    menu,
-                    player_inv: &mut p.inventory,
-                    container_slots: &mut [],
-                    craft_grid: &mut p.container.craft_grid,
-                    carried: &mut p.container.carried,
-                    drag_slots: &mut p.container.drag_slots,
-                    drag_button: &mut p.container.drag_button,
-                };
-                view.apply_click(slot_num, button_num, mode)
+                }
+                MenuKind::Anvil | MenuKind::Grindstone => {
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut p.container.station_slots[..3],
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
+                _ => {
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut [],
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
             }
         };
+
+        // Recompute Enchanting offers / Anvil preview / Grindstone preview after any slot change
+        match menu {
+            MenuKind::Enchantment => {
+                p.container.enchant_offers = compute_enchant_offers(
+                    p.enchantment_seed,
+                    p.container.enchant_bookshelves,
+                    p.container.station_slots[0],
+                );
+                extra_data.extend_from_slice(&p.container.enchant_offers.to_data_slots());
+            }
+            MenuKind::Anvil => {
+                if let Some(res) = compute_anvil_output(
+                    p.container.station_slots[0],
+                    p.container.station_slots[1],
+                    &p.container.anvil_rename,
+                    p.game_mode == GameMode::Creative,
+                ) {
+                    p.container.station_slots[2] = res.output;
+                    p.container.anvil_cost = res.xp_cost;
+                    p.container.anvil_right_consumed = res.right_consumed;
+                } else {
+                    p.container.station_slots[2] = ItemStack::EMPTY;
+                    p.container.anvil_cost = 0;
+                    p.container.anvil_right_consumed = 0;
+                }
+                extra_data.push((0, p.container.anvil_cost as i16));
+            }
+            MenuKind::Grindstone => {
+                if let Some(res) = compute_grindstone_output(
+                    p.container.station_slots[0],
+                    p.container.station_slots[1],
+                ) {
+                    p.container.station_slots[2] = res.output;
+                    p.container.grindstone_xp_refund = res.xp_refund;
+                } else {
+                    p.container.station_slots[2] = ItemStack::EMPTY;
+                    p.container.grindstone_xp_refund = 0;
+                }
+            }
+            _ => {}
+        }
 
         let snapshot = match menu {
             MenuKind::DoubleChest => {
@@ -1172,6 +1575,26 @@ impl LiveWorld {
                 }
                 .snapshot_all_slots()
             }
+            MenuKind::Enchantment => WindowSlotView {
+                menu,
+                player_inv: &mut p.inventory,
+                container_slots: &mut p.container.station_slots[..2],
+                craft_grid: &mut p.container.craft_grid,
+                carried: &mut p.container.carried,
+                drag_slots: &mut p.container.drag_slots,
+                drag_button: &mut p.container.drag_button,
+            }
+            .snapshot_all_slots(),
+            MenuKind::Anvil | MenuKind::Grindstone => WindowSlotView {
+                menu,
+                player_inv: &mut p.inventory,
+                container_slots: &mut p.container.station_slots[..3],
+                craft_grid: &mut p.container.craft_grid,
+                carried: &mut p.container.carried,
+                drag_slots: &mut p.container.drag_slots,
+                drag_button: &mut p.container.drag_button,
+            }
+            .snapshot_all_slots(),
             _ => WindowSlotView {
                 menu,
                 player_inv: &mut p.inventory,
@@ -1184,10 +1607,241 @@ impl LiveWorld {
             .snapshot_all_slots(),
         };
 
-        Some((new_state_id, snapshot, p.container.carried, drops))
+        Some(ContainerClickOutcome {
+            state_id: new_state_id,
+            slots: snapshot,
+            carried: p.container.carried,
+            drops,
+            extra_data,
+            xp_vitals,
+            spawn_xp_orb,
+            anvil_used,
+            grindstone_used,
+        })
     }
 
-    /// Closes any open container window (`c2s::CONTAINER_CLOSE`), returning craft-grid / cursor items
+    /// Handles `c2s::CONTAINER_BUTTON_CLICK` (`0x11`) on an open Enchanting Table (`button_id = 0..=2`).
+    pub fn apply_enchant_button_click(
+        &self,
+        entity_id: i32,
+        container_id: i32,
+        button_id: i32,
+    ) -> Option<EnchantButtonOutcome> {
+        if !(0..3).contains(&button_id) {
+            return None;
+        }
+        let slot = button_id as usize;
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&entity_id)?;
+        if p.container.container_id != container_id || p.container.menu != MenuKind::Enchantment {
+            return None;
+        }
+        let cost = i32::from(p.container.enchant_offers.costs[slot]);
+        let lapis_cost = (slot as u8) + 1;
+        let creative = p.game_mode == GameMode::Creative;
+        let target = p.container.station_slots[0];
+        let lapis = p.container.station_slots[1];
+        if cost <= 0 || target.is_empty() || target.has_enchantments() {
+            return None;
+        }
+        if !creative {
+            if p.vitals.xp_level < cost {
+                return None;
+            }
+            if lapis.item_id != sky_data::generated_items::id::LAPIS_LAZULI
+                || lapis.count < lapis_cost
+            {
+                return None;
+            }
+        }
+        let rolled = roll_enchantments_for_slot(p.enchantment_seed, slot, cost, target);
+        if rolled.is_empty() {
+            return None;
+        }
+
+        let mut enchanted = if target.item_id == sky_data::generated_items::id::BOOK {
+            ItemStack::new(sky_data::generated_items::id::ENCHANTED_BOOK, 1)
+        } else {
+            target
+        };
+        for (eid, lvl) in rolled {
+            enchanted.add_enchantment(eid, lvl);
+        }
+        p.container.station_slots[0] = enchanted;
+
+        if !creative {
+            p.vitals.deduct_levels(i32::from(lapis_cost));
+            if p.container.station_slots[1].count <= lapis_cost {
+                p.container.station_slots[1] = ItemStack::EMPTY;
+            } else {
+                p.container.station_slots[1].count -= lapis_cost;
+            }
+        }
+
+        // Rotate deterministic player enchantment seed
+        p.enchantment_seed = p
+            .enchantment_seed
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        p.container.enchant_offers = compute_enchant_offers(
+            p.enchantment_seed,
+            p.container.enchant_bookshelves,
+            p.container.station_slots[0],
+        );
+        p.container.state_id = p.container.state_id.wrapping_add(1).max(1);
+        let state_id = p.container.state_id;
+        let extra_data = p.container.enchant_offers.to_data_slots().to_vec();
+        let table_pos = p.container.block_pos.unwrap_or((0, 0, 0));
+        let vitals = p.vitals;
+        let carried = p.container.carried;
+        let slots = WindowSlotView {
+            menu: MenuKind::Enchantment,
+            player_inv: &mut p.inventory,
+            container_slots: &mut p.container.station_slots[..2],
+            craft_grid: &mut p.container.craft_grid,
+            carried: &mut p.container.carried,
+            drag_slots: &mut p.container.drag_slots,
+            drag_button: &mut p.container.drag_button,
+        }
+        .snapshot_all_slots();
+
+        Some(EnchantButtonOutcome {
+            container_id,
+            state_id,
+            slots,
+            carried,
+            extra_data,
+            vitals,
+            table_pos,
+        })
+    }
+
+    /// Handles `c2s::RENAME_ITEM` (`0x31`) while an Anvil window is open.
+    pub fn apply_anvil_rename(&self, entity_id: i32, raw_name: &str) -> Option<AnvilRenameOutcome> {
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&entity_id)?;
+        if p.container.menu != MenuKind::Anvil {
+            return None;
+        }
+        let clean: String = raw_name
+            .chars()
+            .filter(|c| !c.is_control() && *c != '§')
+            .take(50)
+            .collect();
+        p.container.anvil_rename = clean;
+        if let Some(res) = compute_anvil_output(
+            p.container.station_slots[0],
+            p.container.station_slots[1],
+            &p.container.anvil_rename,
+            p.game_mode == GameMode::Creative,
+        ) {
+            p.container.station_slots[2] = res.output;
+            p.container.anvil_cost = res.xp_cost;
+            p.container.anvil_right_consumed = res.right_consumed;
+        } else {
+            p.container.station_slots[2] = ItemStack::EMPTY;
+            p.container.anvil_cost = 0;
+            p.container.anvil_right_consumed = 0;
+        }
+        p.container.state_id = p.container.state_id.wrapping_add(1).max(1);
+        Some(AnvilRenameOutcome {
+            container_id: p.container.container_id,
+            state_id: p.container.state_id,
+            output_slot: p.container.station_slots[2],
+            cost: p.container.anvil_cost as i16,
+        })
+    }
+
+    /// Handles right-clicking a passive mob (`c2s::INTERACT = 0x1A`) with Shears or breeding food.
+    pub fn interact_mob(
+        &self,
+        player_id: i32,
+        mob_id: i32,
+        rng_seed: u64,
+    ) -> Option<MobInteractOutcome> {
+        let (held, sel_slot, creative, ppos) = {
+            let pguard = self.players.read().expect("players lock");
+            let p = pguard.get(&player_id)?;
+            (
+                p.inventory.held_stack(),
+                p.inventory.selected_hotbar.min(8),
+                p.game_mode == GameMode::Creative,
+                p.position,
+            )
+        };
+        if held.is_empty() {
+            return None;
+        }
+
+        let mut mguard = self.mobs.write().expect("mobs lock");
+        let mob = mguard.get_mut(&mob_id)?;
+        let dist_sq = (ppos[0] - mob.position[0]).powi(2)
+            + (ppos[1] - mob.position[1]).powi(2)
+            + (ppos[2] - mob.position[2]).powi(2);
+        if dist_sq > 6.5 * 6.5 {
+            return None;
+        }
+
+        // 1. Shears on Sheep
+        if held.item_id == sky_data::generated_items::id::SHEARS
+            && let Some(wool_count) = mob.try_shear(rng_seed)
+        {
+            let mob_pos = mob.position;
+            drop(mguard);
+            let updated_held = if !creative {
+                let mut pguard = self.players.write().expect("players lock");
+                pguard
+                    .get_mut(&player_id)
+                    .and_then(|p| {
+                        p.inventory
+                            .damage_held_item_with_roll(1, (rng_seed % 100) as u8)
+                    })
+                    .map(|(s, st, _)| (s, st))
+            } else {
+                None
+            };
+            return Some(MobInteractOutcome::ShearedSheep {
+                mob_id,
+                mob_pos,
+                wool_count,
+                updated_held,
+            });
+        }
+
+        // 2. Breeding food on Cow / Sheep / Pig / Chicken
+        let was_baby = mob.is_baby;
+        if let Some(entered_love) = mob.try_feed_breeding_food(held.item_id) {
+            let grew_up = was_baby && !mob.is_baby;
+            let sheared_opt = (mob.kind == MobKind::Sheep).then_some(mob.sheared);
+            drop(mguard);
+            let mut pguard = self.players.write().expect("players lock");
+            let p = pguard.get_mut(&player_id)?;
+            let updated = if creative {
+                p.inventory.main[sel_slot]
+            } else {
+                p.inventory
+                    .consume_slot(sel_slot, 1)
+                    .unwrap_or(p.inventory.main[sel_slot])
+            };
+            return if entered_love {
+                Some(MobInteractOutcome::EnteredLove {
+                    mob_id,
+                    updated_held: (sel_slot, updated),
+                })
+            } else {
+                Some(MobInteractOutcome::FedBaby {
+                    mob_id,
+                    grew_up,
+                    sheared_opt,
+                    updated_held: (sel_slot, updated),
+                })
+            };
+        }
+
+        None
+    }
+
+    /// Closes any open container window (`c2s::CONTAINER_CLOSE`), returning craft-grid / station / cursor items
     /// to player inventory (and returning any overflow items to drop in the world).
     pub fn close_player_container(
         &self,
@@ -1207,6 +1861,17 @@ impl LiveWorld {
                 *st = ItemStack::EMPTY;
             }
         }
+        // Return Enchanting / Anvil / Grindstone input slots (0..2; never slot 2 preview!)
+        for st in &mut p.container.station_slots[..2] {
+            if !st.is_empty() {
+                let rem = p.inventory.insert(*st);
+                if !rem.is_empty() {
+                    overflow.push(rem);
+                }
+                *st = ItemStack::EMPTY;
+            }
+        }
+        p.container.station_slots[2] = ItemStack::EMPTY;
         if !p.container.carried.is_empty() {
             let rem = p.inventory.insert(p.container.carried);
             if !rem.is_empty() {
@@ -1218,6 +1883,9 @@ impl LiveWorld {
         p.container.menu = MenuKind::Player;
         p.container.block_pos = None;
         p.container.partner_pos = None;
+        p.container.anvil_rename.clear();
+        p.container.anvil_cost = 0;
+        p.container.grindstone_xp_refund = 0;
         p.container.drag_slots.clear();
         (overflow, Some(p.inventory.clone()))
     }
@@ -1269,14 +1937,18 @@ impl LiveWorld {
             };
         let eff_dmg = damage * shield_mult * victim.effects.damage_resistance_multiplier();
         let armor_pts = victim.inventory.total_armor_points();
-        let dealt = victim.vitals.apply_damage_with_armor(eff_dmg, armor_pts);
+        let epf = victim.inventory.total_protection_epf();
+        let dealt = victim
+            .vitals
+            .apply_damage_with_armor_and_epf(eff_dmg, armor_pts, epf);
         if dealt <= 0.0 {
             return None;
         }
+        let roll = (self.game_time.load(Ordering::Relaxed) as u8).wrapping_add(victim_id as u8);
         if shield_mult < 1.0 {
-            let _ = victim.inventory.damage_held_item(1);
+            let _ = victim.inventory.damage_held_item_with_roll(1, roll);
         }
-        let _ = victim.inventory.damage_armor_pieces(1);
+        let _ = victim.inventory.damage_armor_pieces_with_roll(1, roll);
         let (kb, hurt_yaw) = compute_melee_knockback(attacker_pos, victim.position, 0.50);
         victim.position[0] += kb[0];
         victim.position[1] += kb[1];
@@ -1382,6 +2054,11 @@ impl LiveWorld {
         {
             let mut mguard = self.mobs.write().expect("mobs lock");
             for mob in mguard.values_mut() {
+                if mob.tick_life_timers() {
+                    let sheared = (mob.kind == MobKind::Sheep).then_some(mob.sheared);
+                    out.mob_meta_updates
+                        .push((mob.entity_id, mob.is_baby, sheared));
+                }
                 let nearest = survival_targets.iter().copied().min_by(|(_, a), (_, b)| {
                     let da = (a[0] - mob.position[0]).powi(2) + (a[2] - mob.position[2]).powi(2);
                     let db = (b[0] - mob.position[0]).powi(2) + (b[2] - mob.position[2]).powi(2);
@@ -1407,6 +2084,53 @@ impl LiveWorld {
                     }
                 }
             }
+
+            // Passive animal breeding: pair two same-kind adults in love within 4.5 blocks
+            let love_candidates: Vec<(i32, MobKind, [f64; 3])> = mguard
+                .values()
+                .filter(|m| !m.is_baby && m.love_ticks > 0 && m.kind.is_breedable())
+                .map(|m| (m.entity_id, m.kind, m.position))
+                .collect();
+            let mut paired = HashSet::new();
+            for i in 0..love_candidates.len() {
+                let (id_a, kind_a, pos_a) = love_candidates[i];
+                if paired.contains(&id_a) {
+                    continue;
+                }
+                for &(id_b, kind_b, pos_b) in &love_candidates[(i + 1)..] {
+                    if kind_a != kind_b || paired.contains(&id_b) {
+                        continue;
+                    }
+                    let d2 = (pos_a[0] - pos_b[0]).powi(2)
+                        + (pos_a[1] - pos_b[1]).powi(2)
+                        + (pos_a[2] - pos_b[2]).powi(2);
+                    if d2 <= 4.5 * 4.5 {
+                        paired.insert(id_a);
+                        paired.insert(id_b);
+                        if let Some(ma) = mguard.get_mut(&id_a) {
+                            ma.love_ticks = 0;
+                            ma.breed_cooldown = WorldMob::BREED_COOLDOWN_TICKS;
+                        }
+                        if let Some(mb) = mguard.get_mut(&id_b) {
+                            mb.love_ticks = 0;
+                            mb.breed_cooldown = WorldMob::BREED_COOLDOWN_TICKS;
+                        }
+                        let mid_pos = [
+                            (pos_a[0] + pos_b[0]) * 0.5,
+                            pos_a[1].max(pos_b[1]),
+                            (pos_a[2] + pos_b[2]) * 0.5,
+                        ];
+                        let baby_id = 500_000
+                            + ((tick_number as i32).wrapping_mul(17) ^ id_a ^ (id_b << 4)).abs()
+                                % 400_000;
+                        let baby = WorldMob::new_baby(baby_id, kind_a, mid_pos);
+                        mguard.insert(baby_id, baby.clone());
+                        out.spawned_babies.push(baby);
+                        out.breed_xp_spawns.push((mid_pos, 3));
+                        break;
+                    }
+                }
+            }
         }
 
         // Apply hostile mob melee strikes, active status potion effects & natural survival regeneration
@@ -1426,13 +2150,23 @@ impl LiveWorld {
                         let eff_dmg =
                             dmg * shield_mult * victim.effects.damage_resistance_multiplier();
                         let armor_pts = victim.inventory.total_armor_points();
-                        if victim.vitals.apply_damage_with_armor(eff_dmg, armor_pts) > 0.0 {
+                        let epf = victim.inventory.total_protection_epf();
+                        if victim
+                            .vitals
+                            .apply_damage_with_armor_and_epf(eff_dmg, armor_pts, epf)
+                            > 0.0
+                        {
+                            let roll =
+                                ((tick_number as u8).wrapping_add(victim.entity_id as u8)) % 100;
                             if shield_mult < 1.0
-                                && let Some((slot, st, _)) = victim.inventory.damage_held_item(1)
+                                && let Some((slot, st, _)) =
+                                    victim.inventory.damage_held_item_with_roll(1, roll)
                             {
                                 out.slot_updates.push((victim.entity_id, slot, st));
                             }
-                            for (slot, st, _) in victim.inventory.damage_armor_pieces(1) {
+                            for (slot, st, _) in
+                                victim.inventory.damage_armor_pieces_with_roll(1, roll)
+                            {
                                 out.slot_updates.push((victim.entity_id, slot, st));
                             }
                             let (kb, hurt_yaw) =
@@ -1538,15 +2272,11 @@ impl LiveWorld {
                     aguard.remove(&aid);
                     out.despawned_items.push(aid);
                     if let Some((mob_snap, hyaw, died)) =
-                        self.attack_mob(mid, arrow.prev_position, WorldArrow::BASE_DAMAGE)
+                        self.attack_mob(mid, arrow.prev_position, arrow.damage)
                     {
-                        if died
-                            && let Some((v, _)) = self.grant_player_xp(
-                                arrow.shooter_entity_id,
-                                if mob_snap.kind.is_hostile() { 12 } else { 6 },
-                            )
-                        {
-                            out.xp_updates.push((arrow.shooter_entity_id, v));
+                        if died && !mob_snap.is_baby {
+                            out.breed_xp_spawns
+                                .push((mob_snap.position, mob_snap.kind.death_xp()));
                         }
                         out.arrow_hit_mobs.push((mob_snap, hyaw, died));
                     }
@@ -1570,7 +2300,7 @@ impl LiveWorld {
                     aguard.remove(&aid);
                     out.despawned_items.push(aid);
                     if let Some((victim, _, hyaw)) =
-                        self.attack_player(pid, arrow.prev_position, WorldArrow::BASE_DAMAGE)
+                        self.attack_player(pid, arrow.prev_position, arrow.damage)
                     {
                         for (armor_idx, ast) in victim.inventory.armor.iter().enumerate() {
                             out.slot_updates
@@ -1638,6 +2368,59 @@ impl LiveWorld {
                             picked,
                             collector.inventory.clone(),
                         ));
+                    }
+                }
+            }
+        }
+
+        // Tick floating XP Orbs: magnetic attraction, Mending repair & XP bar grant
+        {
+            let mut pguard = self.players.write().expect("players lock");
+            let mut oguard = self.xp_orbs.write().expect("xp_orbs lock");
+            let orb_ids: Vec<i32> = oguard.keys().copied().collect();
+            for orb_id in orb_ids {
+                let Some(mut orb) = oguard.get(&orb_id).cloned() else {
+                    continue;
+                };
+                if orb.is_expired(tick_number) {
+                    oguard.remove(&orb_id);
+                    out.despawned_items.push(orb_id);
+                    continue;
+                }
+                let nearest = pguard
+                    .values()
+                    .filter(|p| !p.vitals.is_dead() && p.game_mode != GameMode::Spectator)
+                    .map(|p| {
+                        let dx = p.position[0] - orb.position[0];
+                        let dy = (p.position[1] + 0.6) - orb.position[1];
+                        let dz = p.position[2] - orb.position[2];
+                        (p.entity_id, p.position, dx * dx + dy * dy + dz * dz)
+                    })
+                    .min_by(|a, b| a.2.total_cmp(&b.2));
+
+                if let Some((pid, ppos, d2)) = nearest {
+                    if d2 <= WorldXpOrb::PICKUP_RADIUS * WorldXpOrb::PICKUP_RADIUS {
+                        oguard.remove(&orb_id);
+                        if let Some(collector) = pguard.get_mut(&pid) {
+                            let (rem_xp, repaired_slots) =
+                                collector.inventory.apply_mending_xp(orb.xp_value);
+                            for (slot, st) in repaired_slots {
+                                out.slot_updates.push((pid, slot, st));
+                            }
+                            if rem_xp > 0 {
+                                let leveled = collector.vitals.add_experience(rem_xp);
+                                out.xp_updates.push((pid, collector.vitals));
+                                if leveled {
+                                    out.levelup_players.push(pid);
+                                }
+                            }
+                            out.collected_xp_orbs.push((orb_id, pid));
+                        }
+                        continue;
+                    }
+                    if orb.step_toward_player(ppos) {
+                        out.moved_xp_orbs.push(orb.clone());
+                        oguard.insert(orb_id, orb);
                     }
                 }
             }
@@ -1852,6 +2635,7 @@ impl LiveWorld {
             menu: p.container.menu,
             slots,
             furnace_data: None,
+            extra_data: Vec::new(),
         };
         Some((snap, p.inventory.clone()))
     }

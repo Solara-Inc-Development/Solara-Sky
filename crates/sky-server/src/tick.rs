@@ -2,18 +2,21 @@
 
 use crate::config::PerformanceConfig;
 use crate::net::SharedServerState;
+use crate::world_state::to_wire_item;
 use rayon::prelude::*;
 use sky_api::RegionTickSummary;
 use sky_protocol::config_play::{encode_block_update, encode_system_chat};
 use sky_protocol::entities::{
-    encode_add_entity, encode_entity_metadata_full, encode_remove_entities, encode_teleport_entity,
+    encode_add_entity, encode_entity_metadata_ageable, encode_entity_metadata_full,
+    encode_experience_orb_metadata, encode_remove_entities, encode_teleport_entity,
 };
 use sky_protocol::generated_packets;
 use sky_protocol::survival::{
-    encode_block_destruction, encode_container_set_data, encode_container_set_slot,
+    encode_block_destruction, encode_container_set_data, encode_container_set_slot_full,
     encode_hurt_animation, encode_remove_mob_effect, encode_set_experience, encode_set_health,
-    encode_set_player_inventory_slot_damaged, encode_set_time_26_3, encode_take_item_entity,
+    encode_set_player_inventory_slot_full, encode_set_time_26_3, encode_take_item_entity,
 };
+use sky_world::farming::{inspect_crop_state, is_farmland_state, step_farming_random_tick};
 use sky_world::terrain::worker_threads;
 use sky_world::{ChunkPos, OVERWORLD_MIN_Y, generated_blocks};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -221,23 +224,50 @@ pub fn run_parallel_region_tick(
                             let lx = (rng & 0xF) as usize;
                             let ly = ((rng >> 4) & 0xF) as usize;
                             let lz = ((rng >> 8) & 0xF) as usize;
-                            if sec.get(lx, ly, lz) != dirt {
-                                continue;
-                            }
+                            let cur_st = sec.get(lx, ly, lz);
                             let wy = base_y + ly as i32;
-                            if chunk.get_world_block(lx, wy + 1, lz) != air {
-                                continue;
-                            }
-                            // Check if an in-chunk neighbor has grass to spread from
-                            let has_grass_neighbor = (lx > 0
-                                && chunk.get_world_block(lx - 1, wy, lz) == grass)
-                                || (lx < 15 && chunk.get_world_block(lx + 1, wy, lz) == grass)
-                                || (lz > 0 && chunk.get_world_block(lx, wy, lz - 1) == grass)
-                                || (lz < 15 && chunk.get_world_block(lx, wy, lz + 1) == grass);
-                            if has_grass_neighbor {
-                                let wx = cpos.x * 16 + lx as i32;
-                                let wz = cpos.z * 16 + lz as i32;
-                                local_updates.push((wx, wy, wz, grass));
+                            let wx = cpos.x * 16 + lx as i32;
+                            let wz = cpos.z * 16 + lz as i32;
+                            if cur_st == dirt {
+                                if chunk.get_world_block(lx, wy + 1, lz) != air {
+                                    continue;
+                                }
+                                // Check if an in-chunk neighbor has grass to spread from
+                                let has_grass_neighbor = (lx > 0
+                                    && chunk.get_world_block(lx - 1, wy, lz) == grass)
+                                    || (lx < 15 && chunk.get_world_block(lx + 1, wy, lz) == grass)
+                                    || (lz > 0 && chunk.get_world_block(lx, wy, lz - 1) == grass)
+                                    || (lz < 15 && chunk.get_world_block(lx, wy, lz + 1) == grass);
+                                if has_grass_neighbor {
+                                    local_updates.push((wx, wy, wz, grass));
+                                }
+                            } else if is_farmland_state(cur_st)
+                                || inspect_crop_state(cur_st).is_some()
+                            {
+                                let get_block = |gx: i32, gy: i32, gz: i32| {
+                                    let gc = ChunkPos {
+                                        x: gx.div_euclid(16),
+                                        z: gz.div_euclid(16),
+                                    };
+                                    chunk_map
+                                        .get(&gc)
+                                        .map(|c| {
+                                            c.get_world_block(
+                                                gx.rem_euclid(16) as usize,
+                                                gy,
+                                                gz.rem_euclid(16) as usize,
+                                            )
+                                        })
+                                        .unwrap_or(air)
+                                };
+                                if let Some(next_st) = step_farming_random_tick(
+                                    (wx, wy, wz),
+                                    cur_st,
+                                    rng >> 16,
+                                    get_block,
+                                ) {
+                                    local_updates.push((wx, wy, wz, next_st));
+                                }
                             }
                         }
                     }
@@ -316,6 +346,67 @@ pub fn run_parallel_region_tick(
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(mob.entity_id, mob.position, mob.yaw_deg, 0.0, true),
         );
+    }
+    for baby in outcome.spawned_babies {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                baby.entity_id,
+                baby.uuid,
+                baby.kind.protocol_entity_type(),
+                baby.position,
+                baby.yaw_deg,
+                0.0,
+            ),
+        );
+        let sheep_opt = (baby.kind == sky_entity::MobKind::Sheep).then_some(baby.sheared);
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_entity_metadata_ageable(baby.entity_id, baby.is_baby, sheep_opt),
+        );
+    }
+    for (mob_id, is_baby, sheared_opt) in outcome.mob_meta_updates {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_entity_metadata_ageable(mob_id, is_baby, sheared_opt),
+        );
+    }
+    for (xp_pos, xp_val) in outcome.breed_xp_spawns {
+        let orb_eid = state
+            .next_entity_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let orb = state.world.spawn_xp_orb(orb_eid, xp_pos, xp_val);
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                orb.entity_id,
+                orb.uuid,
+                sky_entity::WorldXpOrb::PROTOCOL_ENTITY_TYPE,
+                orb.position,
+                0.0,
+                0.0,
+            ),
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_experience_orb_metadata(orb.entity_id, orb.xp_value),
+        );
+    }
+    for orb in outcome.moved_xp_orbs {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(orb.entity_id, orb.position, 0.0, 0.0, false),
+        );
+    }
+    for (orb_id, collector_id) in outcome.collected_xp_orbs {
+        crate::sounds::broadcast_xp_pickup_sound(&state.world, collector_id);
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&[orb_id]),
+        );
+    }
+    for pid in outcome.levelup_players {
+        crate::sounds::broadcast_levelup_sound(&state.world, pid);
     }
     for arrow in outcome.moved_arrows {
         state.world.broadcast_all(
@@ -432,7 +523,7 @@ pub fn run_parallel_region_tick(
         state.world.send_direct(
             pid,
             generated_packets::play::clientbound::SET_PLAYER_INVENTORY,
-            encode_set_player_inventory_slot_damaged(slot, st.item_id, st.count, st.damage),
+            encode_set_player_inventory_slot_full(slot, to_wire_item(&st)),
         );
     }
     for (breaker_id, pos, stage) in outcome.crack_updates {
@@ -447,11 +538,11 @@ pub fn run_parallel_region_tick(
             state.world.send_direct(
                 fu.player_id,
                 generated_packets::play::clientbound::CONTAINER_SET_SLOT,
-                encode_container_set_slot(
+                encode_container_set_slot_full(
                     fu.container_id,
                     fu.state_id,
                     idx as i16,
-                    (st.item_id, st.count, st.damage),
+                    to_wire_item(st),
                 ),
             );
         }
@@ -476,7 +567,7 @@ pub fn run_parallel_region_tick(
             state.world.send_direct(
                 collector_id,
                 generated_packets::play::clientbound::SET_PLAYER_INVENTORY,
-                encode_set_player_inventory_slot_damaged(slot_idx, st.item_id, st.count, st.damage),
+                encode_set_player_inventory_slot_full(slot_idx, to_wire_item(st)),
             );
         }
     }

@@ -108,8 +108,167 @@ pub fn encode_set_time_26_3(game_time: i64, day_time: i64, rate: f32) -> Vec<u8>
     w.into_inner()
 }
 
-/// Official `minecraft:damage` protocol ID in `Registries.DATA_COMPONENT_TYPE` (`registries.json`).
+/// Official MC `26.3` `Registries.DATA_COMPONENT_TYPE` protocol IDs (`registries.json`).
 pub const DATA_COMPONENT_DAMAGE_ID: i32 = 3;
+pub const DATA_COMPONENT_CUSTOM_NAME_ID: i32 = 6;
+pub const DATA_COMPONENT_ENCHANTMENTS_ID: i32 = 13;
+pub const DATA_COMPONENT_REPAIR_COST_ID: i32 = 19;
+pub const DATA_COMPONENT_STORED_ENCHANTMENTS_ID: i32 = 45;
+
+/// Full wire view of an `ItemStack` carrying MC `26.3` item data components.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WireItemStack<'a> {
+    pub item_id: u32,
+    pub count: u8,
+    pub damage: u16,
+    pub repair_cost: u8,
+    pub enchantments: &'a [(u8, u8)],
+    pub stored_enchantments: bool,
+    pub custom_name: Option<&'a str>,
+}
+
+impl<'a> WireItemStack<'a> {
+    pub const EMPTY: Self = Self {
+        item_id: 0,
+        count: 0,
+        damage: 0,
+        repair_cost: 0,
+        enchantments: &[],
+        stored_enchantments: false,
+        custom_name: None,
+    };
+}
+
+/// Writes MC `26.3` `ItemStack.OPTIONAL_STREAM_CODEC` including `damage` (`3`), `custom_name` (`6`),
+/// `enchantments` (`13`) / `stored_enchantments` (`45`), and `repair_cost` (`19`).
+pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack<'_>) {
+    if stack.item_id == 0 || stack.count == 0 {
+        w.write_varint(0);
+        return;
+    }
+    w.write_varint(i32::from(stack.count));
+    w.write_varint(stack.item_id as i32);
+
+    let has_damage = stack.damage > 0;
+    let has_name = stack.custom_name.is_some_and(|s| !s.is_empty());
+    let has_ench = !stack.enchantments.is_empty();
+    let has_repair = stack.repair_cost > 0;
+    let added =
+        i32::from(has_damage) + i32::from(has_name) + i32::from(has_ench) + i32::from(has_repair);
+
+    w.write_varint(added);
+    w.write_varint(0); // removed = 0
+
+    if has_damage {
+        w.write_varint(DATA_COMPONENT_DAMAGE_ID);
+        w.write_varint(i32::from(stack.damage));
+    }
+    if let Some(name) = stack.custom_name
+        && !name.is_empty()
+    {
+        w.write_varint(DATA_COMPONENT_CUSTOM_NAME_ID);
+        w.write_u8(0x08); // TAG_String network NBT component
+        w.write_u16(name.len().min(u16::MAX as usize) as u16);
+        w.write_slice(&name.as_bytes()[..name.len().min(u16::MAX as usize)]);
+    }
+    if has_ench {
+        let comp_id = if stack.stored_enchantments {
+            DATA_COMPONENT_STORED_ENCHANTMENTS_ID
+        } else {
+            DATA_COMPONENT_ENCHANTMENTS_ID
+        };
+        w.write_varint(comp_id);
+        w.write_varint(stack.enchantments.len() as i32);
+        for &(eid, lvl) in stack.enchantments {
+            w.write_varint(i32::from(eid));
+            w.write_varint(i32::from(lvl));
+        }
+    }
+    if has_repair {
+        w.write_varint(DATA_COMPONENT_REPAIR_COST_ID);
+        w.write_varint(i32::from(stack.repair_cost));
+    }
+}
+
+/// Encodes `ClientboundSetPlayerInventoryPacket` (`0x6E`) with full MC `26.3` item components.
+pub fn encode_set_player_inventory_slot_full(slot: usize, stack: WireItemStack<'_>) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(32);
+    w.write_varint(slot as i32);
+    write_optional_item_stack_full(&mut w, stack);
+    w.into_inner()
+}
+
+/// Encodes `ClientboundContainerSetContentPacket` (`0x12`) with full MC `26.3` item components.
+pub fn encode_container_set_content_full(
+    container_id: i32,
+    state_id: i32,
+    items: &[WireItemStack<'_>],
+    carried: WireItemStack<'_>,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16 + items.len() * 10);
+    w.write_varint(container_id);
+    w.write_varint(state_id);
+    w.write_varint(items.len() as i32);
+    for &st in items {
+        write_optional_item_stack_full(&mut w, st);
+    }
+    write_optional_item_stack_full(&mut w, carried);
+    w.into_inner()
+}
+
+/// Encodes `ClientboundContainerSetSlotPacket` (`0x14`) with full MC `26.3` item components.
+pub fn encode_container_set_slot_full(
+    container_id: i32,
+    state_id: i32,
+    slot: i16,
+    item: WireItemStack<'_>,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(32);
+    w.write_varint(container_id);
+    w.write_varint(state_id);
+    w.write_i16(slot);
+    write_optional_item_stack_full(&mut w, item);
+    w.into_inner()
+}
+
+/// Decodes bytecode-verified MC `26.3` `ServerboundContainerButtonClickPacket` (`c2s::CONTAINER_BUTTON_CLICK = 0x11`).
+pub fn decode_container_button_click(r: &mut PacketReader<'_>) -> ProtocolResult<(i32, i32)> {
+    let container_id = r.read_varint()?;
+    let button_id = r.read_varint()?;
+    Ok((container_id, button_id))
+}
+
+/// Decodes bytecode-verified MC `26.3` `ServerboundRenameItemPacket` (`c2s::RENAME_ITEM = 0x31`).
+pub fn decode_rename_item(r: &mut PacketReader<'_>) -> ProtocolResult<String> {
+    r.read_string(64)
+}
+
+/// Decodes bytecode-verified MC `26.3` `ServerboundInteractPacket` (`c2s::INTERACT = 0x1A`):
+/// `(entityId: VarInt, hand: VarInt, location: LpVec3, usingSecondaryAction: bool)`.
+pub fn decode_interact_entity(r: &mut PacketReader<'_>) -> ProtocolResult<(i32, i32, bool)> {
+    let entity_id = r.read_varint()?;
+    let hand = r.read_varint()?;
+    // Skip LpVec3 (0x00 = ZERO, else 2 bytes + u32 + optional continuation VarInt if (b0 & 4) != 0)
+    let b0 = r.read_u8()?;
+    if b0 != 0 {
+        let _b1 = r.read_u8()?;
+        let _word = r.read_i32()?;
+        if (b0 & 0x04) != 0 {
+            let _extra = r.read_varint()?;
+        }
+    }
+    let secondary_action = r.read_bool()?;
+    Ok((entity_id, hand, secondary_action))
+}
+
+/// Encodes `ClientboundEntityEventPacket` (`s2c::ENTITY_EVENT = 0x22`: `entityId: i32, eventId: i8`).
+/// Status `18` spawns animal love hearts!
+pub fn encode_entity_event(entity_id: i32, status: i8) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(5);
+    w.write_i32(entity_id);
+    w.write_i8(status);
+    w.into_inner()
+}
 
 /// Bitfield flags inside MC `26.3` `ServerboundPlayerInputPacket` (`c2s::PLAYER_INPUT = 0x2B`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -821,5 +980,44 @@ mod tests {
         assert!((seer.read_f32().unwrap() - 0.8).abs() < 1e-6);
         assert!((seer.read_f32().unwrap() - 1.1).abs() < 1e-6);
         assert_eq!(seer.read_i64().unwrap(), -999);
+
+        // Phase 18: Rich item components, ContainerButtonClick, RenameItem & InteractEntity
+        let full_pkt = encode_set_player_inventory_slot_full(
+            0,
+            WireItemStack {
+                item_id: 850,
+                count: 1,
+                damage: 12,
+                repair_cost: 3,
+                enchantments: &[(8, 4), (40, 3)],
+                stored_enchantments: false,
+                custom_name: Some("Star Pick"),
+            },
+        );
+        let mut fr = PacketReader::new(&full_pkt);
+        assert_eq!(fr.read_varint().unwrap(), 0); // slot
+        assert_eq!(fr.read_varint().unwrap(), 1); // count
+        assert_eq!(fr.read_varint().unwrap(), 850); // item_id
+        assert_eq!(fr.read_varint().unwrap(), 4); // added
+        assert_eq!(fr.read_varint().unwrap(), 0); // removed
+
+        let mut bw = PacketWriter::new();
+        bw.write_varint(5);
+        bw.write_varint(2);
+        let mut br = PacketReader::new(bw.as_slice());
+        assert_eq!(decode_container_button_click(&mut br).unwrap(), (5, 2));
+
+        let mut rw = PacketWriter::new();
+        rw.write_string("Excalibur");
+        let mut rr = PacketReader::new(rw.as_slice());
+        assert_eq!(decode_rename_item(&mut rr).unwrap(), "Excalibur");
+
+        let mut iw = PacketWriter::new();
+        iw.write_varint(42);
+        iw.write_varint(0);
+        iw.write_u8(0); // LpVec3::ZERO
+        iw.write_bool(false);
+        let mut ir2 = PacketReader::new(iw.as_slice());
+        assert_eq!(decode_interact_entity(&mut ir2).unwrap(), (42, 0, false));
     }
 }

@@ -99,17 +99,48 @@ impl PlayerVitals {
         self.apply_damage_with_armor(amount, 0)
     }
 
-    /// Applies incoming damage reduced by equipped `armor_points` (`4%` per armor point, up to `80%`).
+    /// Applies incoming damage reduced by equipped `armor_points` (`4%` per armor point, up to `80%`)
+    /// and Enchantment Protection Factor `epf` (`4%` per EPF point, up to `80%`).
     pub fn apply_damage_with_armor(&mut self, amount: f32, armor_points: u8) -> f32 {
+        self.apply_damage_with_armor_and_epf(amount, armor_points, 0)
+    }
+
+    pub fn apply_damage_with_armor_and_epf(
+        &mut self,
+        amount: f32,
+        armor_points: u8,
+        epf: u8,
+    ) -> f32 {
         if amount <= 0.0 || self.hurt_invuln_ticks > 0 || self.is_dead() {
             return 0.0;
         }
-        let reduction = (f32::from(armor_points.min(20)) * 0.04).clamp(0.0, 0.80);
-        let mitigated = (amount * (1.0 - reduction)).max(0.25);
+        let armor_red = (f32::from(armor_points.min(20)) * 0.04).clamp(0.0, 0.80);
+        let epf_red = (f32::from(epf.min(20)) * 0.04).clamp(0.0, 0.80);
+        let mitigated = (amount * (1.0 - armor_red) * (1.0 - epf_red)).max(0.25);
         let dealt = mitigated.min(self.health);
         self.health = (self.health - mitigated).max(0.0);
         self.hurt_invuln_ticks = 10; // 0.5s (10 ticks) classic Minecraft hurt immunity
         dealt
+    }
+
+    /// Deducts `levels` XP levels (e.g. Enchanting Table or Anvil), recalculating `total_xp` while keeping `xp_progress`.
+    pub fn deduct_levels(&mut self, levels: i32) -> bool {
+        if levels <= 0 {
+            return true;
+        }
+        if self.xp_level < levels {
+            return false;
+        }
+        self.xp_level -= levels;
+        let mut total = 0i32;
+        for lvl in 0..self.xp_level {
+            total = total.saturating_add(xp_needed_for_next_level(lvl));
+        }
+        let cur_bar = ((self.xp_progress.clamp(0.0, 0.999))
+            * (xp_needed_for_next_level(self.xp_level) as f32))
+            .floor() as i32;
+        self.total_xp = total.saturating_add(cur_bar);
+        true
     }
 
     /// Grants `amount` experience points, advancing `xp_level` and `xp_progress` (`0.0..1.0`).
@@ -138,6 +169,16 @@ impl PlayerVitals {
 
     /// Updates fall distance on player movement and returns fall damage (`> 0.0`) when landing!
     pub fn update_movement(&mut self, new_y: f64, on_ground: bool, vulnerable: bool) -> f32 {
+        self.update_movement_with_epf(new_y, on_ground, vulnerable, 0)
+    }
+
+    pub fn update_movement_with_epf(
+        &mut self,
+        new_y: f64,
+        on_ground: bool,
+        vulnerable: bool,
+        fall_epf: u8,
+    ) -> f32 {
         let dy = new_y - self.last_y;
         self.last_y = new_y;
 
@@ -155,7 +196,7 @@ impl PlayerVitals {
             self.fall_distance = 0.0;
             if dist > 3.25 {
                 let raw_dmg = (dist - 3.0).ceil();
-                self.apply_damage(raw_dmg)
+                self.apply_damage_with_armor_and_epf(raw_dmg, 0, fall_epf)
             } else {
                 0.0
             }

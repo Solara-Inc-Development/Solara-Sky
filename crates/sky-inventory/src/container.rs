@@ -10,9 +10,12 @@ pub enum MenuKind {
     Player,       // container_id = 0
     Chest,        // 2 = minecraft:generic_9x3
     DoubleChest,  // 5 = minecraft:generic_9x6
+    Anvil,        // 8 = minecraft:anvil
     BlastFurnace, // 10 = minecraft:blast_furnace
     Crafting,     // 12 = minecraft:crafting
+    Enchantment,  // 13 = minecraft:enchantment
     Furnace,      // 14 = minecraft:furnace
+    Grindstone,   // 15 = minecraft:grindstone
     Smoker,       // 22 = minecraft:smoker
 }
 
@@ -22,9 +25,12 @@ impl MenuKind {
             Self::Player => None,
             Self::Chest => Some(2),
             Self::DoubleChest => Some(5),
+            Self::Anvil => Some(8),
             Self::BlastFurnace => Some(10),
             Self::Crafting => Some(12),
+            Self::Enchantment => Some(13),
             Self::Furnace => Some(14),
+            Self::Grindstone => Some(15),
             Self::Smoker => Some(22),
         }
     }
@@ -34,9 +40,12 @@ impl MenuKind {
             Self::Player => "Inventory",
             Self::Chest => "Chest",
             Self::DoubleChest => "Large Chest",
+            Self::Anvil => "Repair & Name",
             Self::BlastFurnace => "Blast Furnace",
             Self::Crafting => "Crafting",
+            Self::Enchantment => "Enchant",
             Self::Furnace => "Furnace",
+            Self::Grindstone => "Repair & Disenchant",
             Self::Smoker => "Smoker",
         }
     }
@@ -47,7 +56,10 @@ impl MenuKind {
             Self::Crafting => 46, // 0 out, 1..10 craft, 10..37 main, 37..46 hotbar
             Self::Chest => 63,  // 0..27 chest, 27..54 main, 54..63 hotbar
             Self::DoubleChest => 90, // 0..54 chest, 54..81 main, 81..90 hotbar
-            Self::Furnace | Self::Smoker | Self::BlastFurnace => 39, // 0 in, 1 fuel, 2 out, 3..30 main, 30..39 hotbar
+            Self::Enchantment => 38, // 0 item, 1 lapis, 2..29 main, 29..38 hotbar
+            Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => {
+                39
+            } // 0..3 station slots, 3..30 main, 30..39 hotbar
         }
     }
 
@@ -57,7 +69,8 @@ impl MenuKind {
             Self::Crafting => 10,
             Self::Chest => 27,
             Self::DoubleChest => 54,
-            Self::Furnace | Self::Smoker | Self::BlastFurnace => 3,
+            Self::Enchantment => 2,
+            Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => 3,
         }
     }
 }
@@ -294,6 +307,97 @@ static SHAPED_RECIPES: &[ShapedPattern] = &[
         ],
         output: ItemStack::new(item_id::GOLDEN_APPLE, 1),
     },
+    ShapedPattern {
+        w: 3,
+        h: 1,
+        cells: &[item_id::WHEAT, item_id::WHEAT, item_id::WHEAT],
+        output: ItemStack::new(item_id::BREAD, 1),
+    },
+    ShapedPattern {
+        w: 2,
+        h: 2,
+        cells: &[0, IRON, IRON, 0],
+        output: ItemStack::new(item_id::SHEARS, 1),
+    },
+    ShapedPattern {
+        w: 2,
+        h: 3,
+        cells: &[OAK_PLANK, OAK_PLANK, 0, STICK_ID, 0, STICK_ID],
+        output: ItemStack::new(item_id::WOODEN_HOE, 1),
+    },
+    ShapedPattern {
+        w: 2,
+        h: 3,
+        cells: &[IRON, IRON, 0, STICK_ID, 0, STICK_ID],
+        output: ItemStack::new(item_id::IRON_HOE, 1),
+    },
+    ShapedPattern {
+        w: 2,
+        h: 3,
+        cells: &[DIAMOND_ID, DIAMOND_ID, 0, STICK_ID, 0, STICK_ID],
+        output: ItemStack::new(item_id::DIAMOND_HOE, 1),
+    },
+    ShapedPattern {
+        w: 3,
+        h: 3,
+        cells: &[
+            OAK_PLANK,
+            OAK_PLANK,
+            OAK_PLANK,
+            item_id::BOOK,
+            item_id::BOOK,
+            item_id::BOOK,
+            OAK_PLANK,
+            OAK_PLANK,
+            OAK_PLANK,
+        ],
+        output: ItemStack::new(item_id::BOOKSHELF, 1),
+    },
+    ShapedPattern {
+        w: 3,
+        h: 3,
+        cells: &[
+            0,
+            item_id::BOOK,
+            0,
+            DIAMOND_ID,
+            item_id::OBSIDIAN,
+            DIAMOND_ID,
+            item_id::OBSIDIAN,
+            item_id::OBSIDIAN,
+            item_id::OBSIDIAN,
+        ],
+        output: ItemStack::new(item_id::ENCHANTING_TABLE, 1),
+    },
+    ShapedPattern {
+        w: 3,
+        h: 3,
+        cells: &[
+            item_id::IRON_BLOCK,
+            item_id::IRON_BLOCK,
+            item_id::IRON_BLOCK,
+            0,
+            IRON,
+            0,
+            IRON,
+            IRON,
+            IRON,
+        ],
+        output: ItemStack::new(item_id::ANVIL, 1),
+    },
+    ShapedPattern {
+        w: 3,
+        h: 2,
+        cells: &[
+            STICK_ID,
+            item_id::STONE_SLAB,
+            STICK_ID,
+            OAK_PLANK,
+            0,
+            OAK_PLANK,
+        ],
+        output: ItemStack::new(item_id::GRINDSTONE, 1),
+    },
 ];
 
 /// Evaluates `2x2` or `3x3` crafting grid contents against shaped & shapeless Survival recipes.
@@ -319,6 +423,9 @@ pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemS
     }
     if non_empty.as_slice() == [item_id::OAK_LOG] {
         return Some(ItemStack::new(item_id::OAK_PLANKS, 4));
+    }
+    if non_empty.as_slice() == [item_id::BONE] {
+        return Some(ItemStack::new(item_id::BONE_MEAL, 3));
     }
 
     // 2. Shaped bounding box
@@ -367,7 +474,8 @@ fn can_stack_together(a: ItemStack, b: ItemStack) -> bool {
     !a.is_empty()
         && !b.is_empty()
         && a.item_id == b.item_id
-        && a.damage == b.damage
+        && !a.has_metadata()
+        && !b.has_metadata()
         && a.max_stack_size() > 1
 }
 
@@ -439,7 +547,22 @@ impl<'a> WindowSlotView<'a> {
                     ItemStack::EMPTY
                 }
             }
-            MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
+            MenuKind::Enchantment => {
+                if slot < 2 {
+                    self.container_slots.get(slot).copied().unwrap_or_default()
+                } else if slot < 29 {
+                    self.player_inv.main[slot - 2 + 9]
+                } else if slot < 38 {
+                    self.player_inv.main[slot - 29]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
+            MenuKind::Anvil
+            | MenuKind::Grindstone
+            | MenuKind::Furnace
+            | MenuKind::Smoker
+            | MenuKind::BlastFurnace => {
                 if slot < 3 {
                     self.container_slots.get(slot).copied().unwrap_or_default()
                 } else if slot < 30 {
@@ -498,7 +621,22 @@ impl<'a> WindowSlotView<'a> {
                     self.player_inv.main[slot - 81] = val;
                 }
             }
-            MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
+            MenuKind::Enchantment => {
+                if slot < 2 {
+                    if let Some(s) = self.container_slots.get_mut(slot) {
+                        *s = val;
+                    }
+                } else if slot < 29 {
+                    self.player_inv.main[slot - 2 + 9] = val;
+                } else if slot < 38 {
+                    self.player_inv.main[slot - 29] = val;
+                }
+            }
+            MenuKind::Anvil
+            | MenuKind::Grindstone
+            | MenuKind::Furnace
+            | MenuKind::Smoker
+            | MenuKind::BlastFurnace => {
                 if slot < 3 {
                     if let Some(s) = self.container_slots.get_mut(slot) {
                         *s = val;
@@ -538,9 +676,19 @@ impl<'a> WindowSlotView<'a> {
                 .armor_slot_and_defense()
                 .is_some_and(|(a_idx, _)| a_idx == expected_armor_idx);
         }
+        if self.menu == MenuKind::Enchantment && slot == 1 && !stack.is_empty() {
+            return stack.item_id == item_id::LAPIS_LAZULI;
+        }
+        if self.menu == MenuKind::Enchantment && slot == 0 && !stack.is_empty() {
+            return stack.count == 1 || self.get_slot(0).is_empty();
+        }
         !(matches!(
             self.menu,
-            MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace
+            MenuKind::Anvil
+                | MenuKind::Grindstone
+                | MenuKind::Furnace
+                | MenuKind::Smoker
+                | MenuKind::BlastFurnace
         ) && slot == 2)
     }
 
@@ -553,7 +701,7 @@ impl<'a> WindowSlotView<'a> {
             return ItemStack::EMPTY;
         }
         let max_s = stack.max_stack_size();
-        if stack.damage == 0 && max_s > 1 {
+        if !stack.has_metadata() && max_s > 1 {
             for idx in range.clone() {
                 let cur = self.get_slot(idx);
                 if can_stack_together(cur, stack) && cur.count < max_s {
@@ -569,12 +717,13 @@ impl<'a> WindowSlotView<'a> {
             }
         }
         for idx in range {
-            if self.get_slot(idx).is_empty() {
-                let take = max_s.min(stack.count);
-                self.set_slot(
-                    idx,
-                    ItemStack::with_damage(stack.item_id, take, stack.damage),
-                );
+            if self.get_slot(idx).is_empty() && self.can_place_in_slot(idx, stack) {
+                let take = if self.menu == MenuKind::Enchantment && idx == 0 {
+                    1
+                } else {
+                    max_s.min(stack.count)
+                };
+                self.set_slot(idx, stack.with_count(take));
                 stack.count -= take;
                 if stack.count == 0 {
                     return ItemStack::EMPTY;
@@ -634,14 +783,7 @@ impl<'a> WindowSlotView<'a> {
                                     let add =
                                         per_slot.min(max_s.saturating_sub(cur_cnt)).min(rem.count);
                                     if add > 0 {
-                                        self.set_slot(
-                                            s,
-                                            ItemStack::with_damage(
-                                                rem.item_id,
-                                                cur_cnt + add,
-                                                rem.damage,
-                                            ),
-                                        );
+                                        self.set_slot(s, rem.with_count(cur_cnt + add));
                                         rem.count -= add;
                                     }
                                 }
@@ -665,11 +807,7 @@ impl<'a> WindowSlotView<'a> {
                             drops.push(*self.carried);
                             *self.carried = ItemStack::EMPTY;
                         } else if button_num == 1 {
-                            drops.push(ItemStack::with_damage(
-                                self.carried.item_id,
-                                1,
-                                self.carried.damage,
-                            ));
+                            drops.push(self.carried.with_count(1));
                             self.carried.count -= 1;
                             if self.carried.count == 0 {
                                 *self.carried = ItemStack::EMPTY;
@@ -706,8 +844,16 @@ impl<'a> WindowSlotView<'a> {
                         self.set_slot(s, ItemStack::EMPTY);
                     } else if self.can_place_in_slot(s, *self.carried) {
                         if cur.is_empty() {
-                            self.set_slot(s, *self.carried);
-                            *self.carried = ItemStack::EMPTY;
+                            if self.menu == MenuKind::Enchantment
+                                && s == 0
+                                && self.carried.count > 1
+                            {
+                                self.set_slot(s, self.carried.with_count(1));
+                                self.carried.count -= 1;
+                            } else {
+                                self.set_slot(s, *self.carried);
+                                *self.carried = ItemStack::EMPTY;
+                            }
                         } else if can_stack_together(cur, *self.carried) {
                             let max_s = cur.max_stack_size();
                             let move_cnt = (max_s - cur.count).min(self.carried.count);
@@ -728,26 +874,19 @@ impl<'a> WindowSlotView<'a> {
                         if !cur.is_empty() {
                             let take = cur.count.div_ceil(2);
                             let left = cur.count - take;
-                            *self.carried = ItemStack::with_damage(cur.item_id, take, cur.damage);
+                            *self.carried = cur.with_count(take);
                             self.set_slot(
                                 s,
                                 if left == 0 {
                                     ItemStack::EMPTY
                                 } else {
-                                    ItemStack::with_damage(cur.item_id, left, cur.damage)
+                                    cur.with_count(left)
                                 },
                             );
                         }
                     } else if self.can_place_in_slot(s, *self.carried) {
                         if cur.is_empty() {
-                            self.set_slot(
-                                s,
-                                ItemStack::with_damage(
-                                    self.carried.item_id,
-                                    1,
-                                    self.carried.damage,
-                                ),
-                            );
+                            self.set_slot(s, self.carried.with_count(1));
                             self.carried.count -= 1;
                             if self.carried.count == 0 {
                                 *self.carried = ItemStack::EMPTY;
@@ -864,14 +1003,14 @@ impl<'a> WindowSlotView<'a> {
                         drops.push(cur);
                         self.set_slot(s, ItemStack::EMPTY);
                     } else {
-                        drops.push(ItemStack::with_damage(cur.item_id, 1, cur.damage));
+                        drops.push(cur.with_count(1));
                         let rem = cur.count - 1;
                         self.set_slot(
                             s,
                             if rem == 0 {
                                 ItemStack::EMPTY
                             } else {
-                                ItemStack::with_damage(cur.item_id, rem, cur.damage)
+                                cur.with_count(rem)
                             },
                         );
                     }
@@ -897,7 +1036,7 @@ impl<'a> WindowSlotView<'a> {
                                 if left == 0 {
                                     ItemStack::EMPTY
                                 } else {
-                                    ItemStack::with_damage(cur.item_id, left, cur.damage)
+                                    cur.with_count(left)
                                 },
                             );
                         }

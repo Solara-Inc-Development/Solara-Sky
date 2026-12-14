@@ -800,7 +800,24 @@ pub fn resolve_block_placement(
     let mut state = block_range.default_state_id;
     state = set_if_present(state, "waterlogged", waterlogged_val);
 
-    // 3. Lanterns (`lantern`, `soul_lantern`)
+    // 3. Lanterns (`lantern`, `soul_lantern`), Anvils & Grindstones
+    if matches!(bare_item, "anvil" | "chipped_anvil" | "damaged_anvil") {
+        state = set_if_present(state, "facing", player_facing.rotate_cw().as_str());
+        return Some(apply_with_neighbors(vec![(target_pos, state)], get_block));
+    }
+    if bare_item == "grindstone" {
+        let (face_str, facing_dir) = match req.face_direction {
+            0 => ("ceiling", player_facing.opposite()),
+            1 => ("floor", player_facing.opposite()),
+            d => (
+                "wall",
+                HorizDir::from_packet_face(d).unwrap_or(player_facing.opposite()),
+            ),
+        };
+        state = set_if_present(state, "face", face_str);
+        state = set_if_present(state, "facing", facing_dir.as_str());
+        return Some(apply_with_neighbors(vec![(target_pos, state)], get_block));
+    }
     if matches!(bare_item, "lantern" | "soul_lantern") {
         let above = get_block(target_pos.0, target_pos.1 + 1, target_pos.2);
         let below = get_block(target_pos.0, target_pos.1 - 1, target_pos.2);

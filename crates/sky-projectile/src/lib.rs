@@ -14,6 +14,7 @@ pub struct WorldArrow {
     pub yaw_deg: f32,
     pub pitch_deg: f32,
     pub ticks_alive: u16,
+    pub damage: f32,
 }
 
 impl WorldArrow {
@@ -29,6 +30,18 @@ impl WorldArrow {
         yaw_deg: f32,
         pitch_deg: f32,
     ) -> Self {
+        Self::from_aim_with_power(entity_id, shooter_entity_id, eye_pos, yaw_deg, pitch_deg, 0)
+    }
+
+    /// Spawns a bow arrow boosted by `Power` enchantment (`+25% * (power_level + 1)` when `power_level > 0`).
+    pub fn from_aim_with_power(
+        entity_id: i32,
+        shooter_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        power_level: u8,
+    ) -> Self {
         let yaw_rad = f64::from(yaw_deg).to_radians();
         let pitch_rad = f64::from(pitch_deg).to_radians();
         let cp = pitch_rad.cos();
@@ -39,6 +52,11 @@ impl WorldArrow {
             eye_pos[1] - 0.10 + dir[1] * 0.45,
             eye_pos[2] + dir[2] * 0.45,
         ];
+        let damage = if power_level > 0 {
+            Self::BASE_DAMAGE * (1.0 + 0.25 * f32::from(power_level + 1))
+        } else {
+            Self::BASE_DAMAGE
+        };
         Self {
             entity_id,
             uuid: Uuid::new_v4(),
@@ -49,6 +67,7 @@ impl WorldArrow {
             yaw_deg,
             pitch_deg,
             ticks_alive: 0,
+            damage,
         }
     }
 

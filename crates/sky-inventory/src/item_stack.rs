@@ -1,5 +1,9 @@
+use crate::enchantments::{ench_id, is_curse_enchantment};
 use sky_data::generated_items;
 use sky_data::generated_items::id as item_id;
+
+pub const MAX_ITEM_ENCHANTMENTS: usize = 8;
+pub const MAX_CUSTOM_NAME_BYTES: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCategory {
@@ -22,12 +26,25 @@ pub enum ToolTier {
     Netherite = 5,
 }
 
-/// Compact 8-byte item stack representation (`item_id = 0` or `count = 0` represents empty).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Zero-allocation `Copy` item stack representation (`item_id = 0` or `count = 0` represents empty).
+/// Stores MC `26.3` `minecraft:damage`, `minecraft:repair_cost`, up to 8 `minecraft:enchantments` /
+/// `minecraft:stored_enchantments`, and up to 50-byte UTF-8 `minecraft:custom_name` inline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemStack {
     pub item_id: u32,
     pub count: u8,
     pub damage: u16,
+    pub repair_cost: u8,
+    pub ench_count: u8,
+    pub enchants: [(u8, u8); MAX_ITEM_ENCHANTMENTS],
+    pub name_len: u8,
+    pub custom_name: [u8; MAX_CUSTOM_NAME_BYTES],
+}
+
+impl Default for ItemStack {
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 impl ItemStack {
@@ -35,6 +52,11 @@ impl ItemStack {
         item_id: 0,
         count: 0,
         damage: 0,
+        repair_cost: 0,
+        ench_count: 0,
+        enchants: [(0, 0); MAX_ITEM_ENCHANTMENTS],
+        name_len: 0,
+        custom_name: [0; MAX_CUSTOM_NAME_BYTES],
     };
 
     pub const fn new(item_id: u32, count: u8) -> Self {
@@ -49,7 +71,164 @@ impl ItemStack {
                 item_id,
                 count,
                 damage,
+                repair_cost: 0,
+                ench_count: 0,
+                enchants: [(0, 0); MAX_ITEM_ENCHANTMENTS],
+                name_len: 0,
+                custom_name: [0; MAX_CUSTOM_NAME_BYTES],
             }
+        }
+    }
+
+    /// Returns a copy of this stack with `count` updated while preserving damage, enchantments & custom name.
+    pub const fn with_count(mut self, count: u8) -> Self {
+        if self.item_id == 0 || count == 0 {
+            Self::EMPTY
+        } else {
+            self.count = count;
+            self
+        }
+    }
+
+    #[inline]
+    pub fn has_metadata(&self) -> bool {
+        self.damage > 0 || self.repair_cost > 0 || self.ench_count > 0 || self.name_len > 0
+    }
+
+    #[inline]
+    pub fn has_enchantments(&self) -> bool {
+        self.ench_count > 0
+    }
+
+    #[inline]
+    pub fn is_enchanted_book(&self) -> bool {
+        self.item_id == item_id::ENCHANTED_BOOK
+    }
+
+    #[inline]
+    pub fn enchantments_slice(&self) -> &[(u8, u8)] {
+        &self.enchants[..usize::from(self.ench_count).min(MAX_ITEM_ENCHANTMENTS)]
+    }
+
+    pub fn enchantment_level(&self, id: u8) -> u8 {
+        self.enchantments_slice()
+            .iter()
+            .find(|&&(eid, _)| eid == id)
+            .map(|&(_, lvl)| lvl)
+            .unwrap_or(0)
+    }
+
+    pub fn add_enchantment(&mut self, id: u8, level: u8) {
+        if self.is_empty() || level == 0 {
+            return;
+        }
+        let n = usize::from(self.ench_count).min(MAX_ITEM_ENCHANTMENTS);
+        for slot in &mut self.enchants[..n] {
+            if slot.0 == id {
+                slot.1 = level;
+                return;
+            }
+        }
+        if n < MAX_ITEM_ENCHANTMENTS {
+            self.enchants[n] = (id, level);
+            self.ench_count = (n + 1) as u8;
+        }
+    }
+
+    pub fn clear_non_curse_enchantments(&mut self) {
+        let mut kept = [(0u8, 0u8); MAX_ITEM_ENCHANTMENTS];
+        let mut kept_n = 0usize;
+        for &(eid, lvl) in self.enchantments_slice() {
+            if is_curse_enchantment(eid) && kept_n < MAX_ITEM_ENCHANTMENTS {
+                kept[kept_n] = (eid, lvl);
+                kept_n += 1;
+            }
+        }
+        self.enchants = kept;
+        self.ench_count = kept_n as u8;
+    }
+
+    pub fn custom_name_str(&self) -> Option<&str> {
+        let n = usize::from(self.name_len).min(MAX_CUSTOM_NAME_BYTES);
+        if n == 0 {
+            None
+        } else {
+            std::str::from_utf8(&self.custom_name[..n]).ok()
+        }
+    }
+
+    pub fn set_custom_name(&mut self, name: &str) {
+        let mut bytes = [0u8; MAX_CUSTOM_NAME_BYTES];
+        let mut len = 0usize;
+        for ch in name.chars() {
+            let mut buf = [0u8; 4];
+            let s = ch.encode_utf8(&mut buf);
+            if len + s.len() > MAX_CUSTOM_NAME_BYTES {
+                break;
+            }
+            bytes[len..len + s.len()].copy_from_slice(s.as_bytes());
+            len += s.len();
+        }
+        self.custom_name = bytes;
+        self.name_len = len as u8;
+    }
+
+    pub fn clear_custom_name(&mut self) {
+        self.custom_name = [0; MAX_CUSTOM_NAME_BYTES];
+        self.name_len = 0;
+    }
+
+    /// Vanilla Unbreaking durability mitigation check using a `0..=99` roll.
+    /// Returns `true` if Unbreaking prevented durability loss on this use.
+    pub fn unbreaking_negates_damage(&self, roll_0_to_99: u8, is_armor: bool) -> bool {
+        let lvl = self.enchantment_level(ench_id::UNBREAKING);
+        if lvl == 0 {
+            return false;
+        }
+        let consume_chance_pct = if is_armor {
+            60 + 40 / (u32::from(lvl) + 1)
+        } else {
+            100 / (u32::from(lvl) + 1)
+        };
+        u32::from(roll_0_to_99 % 100) >= consume_chance_pct
+    }
+
+    /// Repairs this item using `xp_points` if it has `Mending` and `damage > 0` (`2` durability per `1` XP).
+    /// Returns `(repaired_durability, remaining_xp_points)`.
+    pub fn apply_mending_xp(&mut self, xp_points: i32) -> (u16, i32) {
+        if self.is_empty()
+            || xp_points <= 0
+            || self.damage == 0
+            || self.enchantment_level(ench_id::MENDING) == 0
+        {
+            return (0, xp_points);
+        }
+        let max_repair = (xp_points.saturating_mul(2)).min(i32::from(self.damage)) as u16;
+        let xp_used = (i32::from(max_repair) + 1) / 2;
+        self.damage = self.damage.saturating_sub(max_repair);
+        (max_repair, (xp_points - xp_used).max(0))
+    }
+
+    /// Returns the Vanilla Anvil material repair item ID for tools/weapons/armor (e.g. `iron_ingot` for iron gear).
+    pub fn repair_material_item_id(&self) -> Option<u32> {
+        let k = self.key()?;
+        let short = k.strip_prefix("minecraft:").unwrap_or(k);
+        if short.starts_with("wooden_") {
+            Some(item_id::OAK_PLANKS)
+        } else if short.starts_with("stone_") {
+            Some(item_id::COBBLESTONE)
+        } else if short.starts_with("iron_") || short.starts_with("chainmail_") {
+            Some(item_id::IRON_INGOT)
+        } else if short.starts_with("golden_") {
+            Some(item_id::GOLD_INGOT)
+        } else if short.starts_with("diamond_") {
+            Some(item_id::DIAMOND)
+        } else if short.starts_with("netherite_") {
+            Some(item_id::NETHERITE_INGOT)
+        } else if short.starts_with("leather_") {
+            Some(item_id::LEATHER)
+        } else {
+            None
         }
     }
 
@@ -75,11 +254,20 @@ impl ItemStack {
         if self.is_empty() {
             return 64;
         }
-        if self.max_durability().is_some() {
+        if self.max_durability().is_some()
+            || self.item_id == item_id::ENCHANTED_BOOK
+            || self.item_id == item_id::WATER_BUCKET
+            || self.item_id == item_id::LAVA_BUCKET
+        {
             return 1;
         }
         match generated_items::by_id(self.item_id).map(|d| d.key) {
-            Some("minecraft:ender_pearl" | "minecraft:snowball" | "minecraft:egg") => 16,
+            Some(
+                "minecraft:ender_pearl"
+                | "minecraft:snowball"
+                | "minecraft:egg"
+                | "minecraft:bucket",
+            ) => 16,
             _ => 64,
         }
     }
@@ -223,12 +411,12 @@ impl ItemStack {
         }
     }
 
-    /// Base melee attack damage when striking an entity with this item in main hand.
-    pub const fn melee_attack_damage(&self) -> f32 {
+    /// Melee attack damage when striking an entity with this item in main hand (includes `Sharpness`).
+    pub fn melee_attack_damage(&self) -> f32 {
         if self.is_empty() {
             return 4.0;
         }
-        match self.item_id {
+        let base = match self.item_id {
             item_id::WOODEN_SWORD | item_id::GOLDEN_SWORD => 4.5,
             item_id::STONE_SWORD => 5.5,
             item_id::IRON_SWORD => 6.5,
@@ -243,6 +431,12 @@ impl ItemStack {
             item_id::STONE_AXE | item_id::IRON_AXE | item_id::DIAMOND_AXE => 9.0,
             item_id::NETHERITE_AXE => 10.0,
             _ => 4.0,
+        };
+        let sharp = self.enchantment_level(ench_id::SHARPNESS);
+        if sharp > 0 {
+            base + 0.5 * f32::from(sharp) + 0.5
+        } else {
+            base
         }
     }
 
@@ -255,10 +449,18 @@ impl ItemStack {
             item_id::APPLE => Some((4, 2.4)),
             item_id::GOLDEN_APPLE => Some((4, 9.6)),
             item_id::BREAD => Some((5, 6.0)),
+            item_id::CARROT => Some((3, 3.6)),
+            item_id::POTATO => Some((1, 0.6)),
+            item_id::BAKED_POTATO => Some((5, 6.0)),
+            item_id::BEETROOT => Some((1, 1.2)),
             item_id::PORKCHOP => Some((3, 1.8)),
             item_id::COOKED_PORKCHOP => Some((8, 12.8)),
             item_id::BEEF => Some((3, 1.8)),
             item_id::COOKED_BEEF => Some((8, 12.8)),
+            item_id::MUTTON => Some((2, 1.2)),
+            item_id::COOKED_MUTTON => Some((6, 9.6)),
+            item_id::CHICKEN => Some((2, 1.2)),
+            item_id::COOKED_CHICKEN => Some((6, 7.2)),
             item_id::ROTTEN_FLESH => Some((4, 0.8)),
             _ => None,
         }
