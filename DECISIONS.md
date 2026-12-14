@@ -45,8 +45,8 @@ This document records key technical decisions and the engineering reasoning behi
 - **Reasoning:** Enables `O(1)`, zero-allocation `state_property`, `with_state_property`, and `parse_block_state_spec` across all `1,286` MC `26.3` blocks using only ~4 KB of static table data instead of bloating binary size with `35,723` string maps.
 
 ## ADR-011: Zero-Allocation `Copy` `ItemStack` with Inline Component Metadata
-- **Decision (Phase 18):** Store item enchantments (`[(u8, u8); 8]`), custom Anvil rename text (`[u8; 50]`), `repair_cost`, and `damage` directly inline inside `ItemStack` so it remains `Copy` with zero heap allocations, while serializing exact MC `26.3` wire components (`damage=3`, `custom_name=6`, `enchantments=13`, `repair_cost=19`, `stored_enchantments=45`) on the network boundary.
-- **Reasoning:** Keeps hot inventory, container click, furnace, and tick loops cache-friendly and allocation-free while maintaining 100% Vanilla `26.3` wire compatibility for Enchanting Tables, Anvils, and Grindstones.
+- **Decision (Phase 18):** Store item enchantments (`[(u8, u8); 8]`), custom Anvil rename text (`[u8; 50]`), `repair_cost`, `damage`, and `potion_id` (`Phase 19`, `u8`, `NO_POTION_ID = u8::MAX`) directly inline inside `ItemStack` so it remains `Copy` with zero heap allocations, while serializing exact MC `26.3` wire components (`damage=3`, `custom_name=6`, `enchantments=13`, `repair_cost=19`, `stored_enchantments=45`, `potion_contents=53`) on the network boundary.
+- **Reasoning:** Keeps hot inventory, container click, furnace, brewing stand, and tick loops cache-friendly and allocation-free while maintaining 100% Vanilla `26.3` wire compatibility across Enchanting Tables, Anvils, Grindstones, and Brewing Stands.
 
 ---
 

@@ -134,10 +134,10 @@ impl PlayerInventory {
         }
         let max_stack = stack.max_stack_size();
 
-        // 1. Merge into matching un-enchanted, undamaged, unnamed partial stacks
-        if !stack.has_metadata() && max_stack > 1 {
+        // 1. Merge into matching partial stacks (preserving potion/metadata identity)
+        if max_stack > 1 {
             for slot in &mut self.main {
-                if slot.item_id == stack.item_id && !slot.has_metadata() && slot.count < max_stack {
+                if slot.can_stack_with(&stack) && slot.count < max_stack {
                     let space = max_stack - slot.count;
                     let moved = space.min(stack.count);
                     slot.count += moved;

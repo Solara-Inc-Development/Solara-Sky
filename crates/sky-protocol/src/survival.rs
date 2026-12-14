@@ -114,6 +114,7 @@ pub const DATA_COMPONENT_CUSTOM_NAME_ID: i32 = 6;
 pub const DATA_COMPONENT_ENCHANTMENTS_ID: i32 = 13;
 pub const DATA_COMPONENT_REPAIR_COST_ID: i32 = 19;
 pub const DATA_COMPONENT_STORED_ENCHANTMENTS_ID: i32 = 45;
+pub const DATA_COMPONENT_POTION_CONTENTS_ID: i32 = 53;
 
 /// Full wire view of an `ItemStack` carrying MC `26.3` item data components.
 #[derive(Debug, Clone, Copy, Default)]
@@ -122,6 +123,7 @@ pub struct WireItemStack<'a> {
     pub count: u8,
     pub damage: u16,
     pub repair_cost: u8,
+    pub potion_id: Option<u8>,
     pub enchantments: &'a [(u8, u8)],
     pub stored_enchantments: bool,
     pub custom_name: Option<&'a str>,
@@ -133,6 +135,7 @@ impl<'a> WireItemStack<'a> {
         count: 0,
         damage: 0,
         repair_cost: 0,
+        potion_id: None,
         enchantments: &[],
         stored_enchantments: false,
         custom_name: None,
@@ -140,7 +143,7 @@ impl<'a> WireItemStack<'a> {
 }
 
 /// Writes MC `26.3` `ItemStack.OPTIONAL_STREAM_CODEC` including `damage` (`3`), `custom_name` (`6`),
-/// `enchantments` (`13`) / `stored_enchantments` (`45`), and `repair_cost` (`19`).
+/// `enchantments` (`13`) / `stored_enchantments` (`45`), `repair_cost` (`19`), and `potion_contents` (`53`).
 pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack<'_>) {
     if stack.item_id == 0 || stack.count == 0 {
         w.write_varint(0);
@@ -153,8 +156,12 @@ pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack
     let has_name = stack.custom_name.is_some_and(|s| !s.is_empty());
     let has_ench = !stack.enchantments.is_empty();
     let has_repair = stack.repair_cost > 0;
-    let added =
-        i32::from(has_damage) + i32::from(has_name) + i32::from(has_ench) + i32::from(has_repair);
+    let has_potion = stack.potion_id.is_some();
+    let added = i32::from(has_damage)
+        + i32::from(has_name)
+        + i32::from(has_ench)
+        + i32::from(has_repair)
+        + i32::from(has_potion);
 
     w.write_varint(added);
     w.write_varint(0); // removed = 0
@@ -187,6 +194,14 @@ pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack
     if has_repair {
         w.write_varint(DATA_COMPONENT_REPAIR_COST_ID);
         w.write_varint(i32::from(stack.repair_cost));
+    }
+    if let Some(pid) = stack.potion_id {
+        w.write_varint(DATA_COMPONENT_POTION_CONTENTS_ID);
+        w.write_bool(true); // Optional<Holder<Potion>> present
+        w.write_varint(i32::from(pid));
+        w.write_bool(false); // Optional<Integer> custom_color
+        w.write_varint(0); // List<MobEffectInstance> custom_effects
+        w.write_bool(false); // Optional<String> custom_name
     }
 }
 
@@ -989,6 +1004,7 @@ mod tests {
                 count: 1,
                 damage: 12,
                 repair_cost: 3,
+                potion_id: None,
                 enchantments: &[(8, 4), (40, 3)],
                 stored_enchantments: false,
                 custom_name: Some("Star Pick"),
@@ -1000,6 +1016,26 @@ mod tests {
         assert_eq!(fr.read_varint().unwrap(), 850); // item_id
         assert_eq!(fr.read_varint().unwrap(), 4); // added
         assert_eq!(fr.read_varint().unwrap(), 0); // removed
+
+        // Phase 19: PotionContents component encoding
+        let pot_pkt = encode_set_player_inventory_slot_full(
+            1,
+            WireItemStack {
+                item_id: 1271,
+                count: 1,
+                potion_id: Some(13), // minecraft:swiftness
+                ..Default::default()
+            },
+        );
+        let mut pr = PacketReader::new(&pot_pkt);
+        assert_eq!(pr.read_varint().unwrap(), 1);
+        assert_eq!(pr.read_varint().unwrap(), 1);
+        assert_eq!(pr.read_varint().unwrap(), 1271);
+        assert_eq!(pr.read_varint().unwrap(), 1); // added
+        assert_eq!(pr.read_varint().unwrap(), 0); // removed
+        assert_eq!(pr.read_varint().unwrap(), DATA_COMPONENT_POTION_CONTENTS_ID);
+        assert!(pr.read_bool().unwrap());
+        assert_eq!(pr.read_varint().unwrap(), 13);
 
         let mut bw = PacketWriter::new();
         bw.write_varint(5);

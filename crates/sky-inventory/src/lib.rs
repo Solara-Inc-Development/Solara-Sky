@@ -1,5 +1,6 @@
 //! Player inventories, item stacks, and survival crafting recipes for Solara-Sky.
 
+pub mod brewing;
 pub mod container;
 pub mod datapack;
 pub mod enchantments;
@@ -7,6 +8,7 @@ pub mod item_stack;
 pub mod player_inventory;
 pub mod recipes;
 
+pub use brewing::{brew_transform, is_brewing_fuel, is_brewing_reagent, is_potion_bottle};
 pub use container::{ClickMode, MenuKind, WindowSlotView, match_crafting_grid};
 pub use datapack::{RuntimeDataPack, RuntimeRecipe, RuntimeRecipeKind, SmeltStationKind};
 pub use enchantments::{
@@ -231,5 +233,27 @@ mod tests {
         assert_eq!(shelves, 13);
         let max_shelves = count_bookshelves((0, 64, 0), |shelf, _| shelf.1 == 64);
         assert_eq!(max_shelves, 15);
+    }
+
+    #[test]
+    fn brewing_recipes_and_tipped_arrow_imbue_work() {
+        let water = ItemStack::with_potion(item_id::POTION, 1, 0);
+        let awkward = brew_transform(water, item_id::NETHER_WART).expect("water->awkward");
+        assert_eq!(awkward.potion_id_opt(), Some(3));
+        let swift = brew_transform(awkward, item_id::SUGAR).expect("awkward->swiftness");
+        assert_eq!(swift.potion_id_opt(), Some(13));
+        let splash = brew_transform(swift, item_id::GUNPOWDER).expect("swiftness->splash");
+        assert_eq!(splash.item_id, item_id::SPLASH_POTION);
+        assert_eq!(splash.potion_id_opt(), Some(13));
+        let linger = brew_transform(splash, item_id::DRAGON_BREATH).expect("splash->lingering");
+        assert_eq!(linger.item_id, item_id::LINGERING_POTION);
+        assert_eq!(linger.potion_id_opt(), Some(13));
+
+        let mut grid = [ItemStack::new(item_id::ARROW, 1); 9];
+        grid[4] = linger;
+        let tipped = match_crafting_grid(3, &grid).expect("8 arrow + lingering -> tipped_arrow");
+        assert_eq!(tipped.item_id, item_id::TIPPED_ARROW);
+        assert_eq!(tipped.count, 8);
+        assert_eq!(tipped.potion_id_opt(), Some(13));
     }
 }

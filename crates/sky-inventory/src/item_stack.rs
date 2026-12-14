@@ -4,6 +4,7 @@ use sky_data::generated_items::id as item_id;
 
 pub const MAX_ITEM_ENCHANTMENTS: usize = 8;
 pub const MAX_CUSTOM_NAME_BYTES: usize = 50;
+pub const NO_POTION_ID: u8 = u8::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCategory {
@@ -28,13 +29,15 @@ pub enum ToolTier {
 
 /// Zero-allocation `Copy` item stack representation (`item_id = 0` or `count = 0` represents empty).
 /// Stores MC `26.3` `minecraft:damage`, `minecraft:repair_cost`, up to 8 `minecraft:enchantments` /
-/// `minecraft:stored_enchantments`, and up to 50-byte UTF-8 `minecraft:custom_name` inline.
+/// `minecraft:stored_enchantments`, `minecraft:potion_contents`, and up to 50-byte UTF-8
+/// `minecraft:custom_name` inline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemStack {
     pub item_id: u32,
     pub count: u8,
     pub damage: u16,
     pub repair_cost: u8,
+    pub potion_id: u8,
     pub ench_count: u8,
     pub enchants: [(u8, u8); MAX_ITEM_ENCHANTMENTS],
     pub name_len: u8,
@@ -53,6 +56,7 @@ impl ItemStack {
         count: 0,
         damage: 0,
         repair_cost: 0,
+        potion_id: NO_POTION_ID,
         ench_count: 0,
         enchants: [(0, 0); MAX_ITEM_ENCHANTMENTS],
         name_len: 0,
@@ -72,11 +76,22 @@ impl ItemStack {
                 count,
                 damage,
                 repair_cost: 0,
+                potion_id: NO_POTION_ID,
                 ench_count: 0,
                 enchants: [(0, 0); MAX_ITEM_ENCHANTMENTS],
                 name_len: 0,
                 custom_name: [0; MAX_CUSTOM_NAME_BYTES],
             }
+        }
+    }
+
+    pub const fn with_potion(item_id: u32, count: u8, potion_id: u8) -> Self {
+        if item_id == 0 || count == 0 {
+            Self::EMPTY
+        } else {
+            let mut s = Self::with_damage(item_id, count, 0);
+            s.potion_id = potion_id;
+            s
         }
     }
 
@@ -92,7 +107,41 @@ impl ItemStack {
 
     #[inline]
     pub fn has_metadata(&self) -> bool {
-        self.damage > 0 || self.repair_cost > 0 || self.ench_count > 0 || self.name_len > 0
+        self.damage > 0
+            || self.repair_cost > 0
+            || self.ench_count > 0
+            || self.name_len > 0
+            || self.potion_id != NO_POTION_ID
+    }
+
+    #[inline]
+    pub const fn potion_id_opt(&self) -> Option<u8> {
+        if self.potion_id == NO_POTION_ID {
+            None
+        } else {
+            Some(self.potion_id)
+        }
+    }
+
+    #[inline]
+    pub const fn is_potion_bottle(&self) -> bool {
+        matches!(
+            self.item_id,
+            item_id::POTION | item_id::SPLASH_POTION | item_id::LINGERING_POTION
+        )
+    }
+
+    #[inline]
+    pub fn can_stack_with(&self, other: &Self) -> bool {
+        !self.is_empty()
+            && self.item_id == other.item_id
+            && self.damage == other.damage
+            && self.repair_cost == other.repair_cost
+            && self.potion_id == other.potion_id
+            && self.ench_count == other.ench_count
+            && self.enchants == other.enchants
+            && self.name_len == other.name_len
+            && self.custom_name == other.custom_name
     }
 
     #[inline]
@@ -258,6 +307,7 @@ impl ItemStack {
             || self.item_id == item_id::ENCHANTED_BOOK
             || self.item_id == item_id::WATER_BUCKET
             || self.item_id == item_id::LAVA_BUCKET
+            || self.is_potion_bottle()
         {
             return 1;
         }

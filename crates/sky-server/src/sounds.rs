@@ -454,6 +454,37 @@ pub fn broadcast_sheep_shear_sound(world: &LiveWorld, mob_eid: i32) {
     );
 }
 
+pub fn broadcast_drink_sound(world: &LiveWorld, player_eid: i32) {
+    broadcast_entity_sound(
+        world,
+        sound_id::ENTITY_GENERIC_DRINK,
+        SoundSource::Players,
+        player_eid,
+        0.5,
+        1.0,
+    );
+}
+
+pub fn broadcast_potion_throw_sound(world: &LiveWorld, pos: [f64; 3], lingering: bool) {
+    let sid = if lingering {
+        sound_id::ENTITY_LINGERING_POTION_THROW
+    } else {
+        sound_id::ENTITY_SPLASH_POTION_THROW
+    };
+    broadcast_pos_sound(world, sid, SoundSource::Players, pos, 0.5, 0.4);
+}
+
+pub fn broadcast_bottle_fill_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ITEM_BOTTLE_FILL,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

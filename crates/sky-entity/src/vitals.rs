@@ -16,6 +16,8 @@ pub struct FluidVitalsOutcome {
 #[derive(Debug, Clone, Copy)]
 pub struct PlayerVitals {
     pub health: f32,
+    pub max_health: f32,
+    pub absorption: f32,
     pub food: i32,
     pub saturation: f32,
     pub exhaustion: f32,
@@ -51,6 +53,8 @@ impl PlayerVitals {
     pub fn new_full(spawn_y: f64) -> Self {
         Self {
             health: MAX_HEALTH,
+            max_health: MAX_HEALTH,
+            absorption: 0.0,
             food: MAX_FOOD,
             saturation: 5.0,
             exhaustion: 0.0,
@@ -76,7 +80,16 @@ impl PlayerVitals {
     }
 
     pub fn heal_full(&mut self) {
-        self.health = MAX_HEALTH;
+        self.health = self.max_health;
+    }
+
+    pub fn heal_amount(&mut self, hp: f32) -> bool {
+        if self.is_dead() || hp <= 0.0 || self.health >= self.max_health {
+            return false;
+        }
+        let before = self.health;
+        self.health = (self.health + hp).min(self.max_health);
+        (self.health - before).abs() > 1e-4
     }
 
     pub fn feed_full(&mut self) {
@@ -117,10 +130,13 @@ impl PlayerVitals {
         let armor_red = (f32::from(armor_points.min(20)) * 0.04).clamp(0.0, 0.80);
         let epf_red = (f32::from(epf.min(20)) * 0.04).clamp(0.0, 0.80);
         let mitigated = (amount * (1.0 - armor_red) * (1.0 - epf_red)).max(0.25);
-        let dealt = mitigated.min(self.health);
-        self.health = (self.health - mitigated).max(0.0);
+        let abs_used = mitigated.min(self.absorption.max(0.0));
+        self.absorption = (self.absorption - abs_used).max(0.0);
+        let rem = mitigated - abs_used;
+        let dealt = rem.min(self.health);
+        self.health = (self.health - rem).max(0.0);
         self.hurt_invuln_ticks = 10; // 0.5s (10 ticks) classic Minecraft hurt immunity
-        dealt
+        dealt + abs_used
     }
 
     /// Deducts `levels` XP levels (e.g. Enchanting Table or Anvil), recalculating `total_xp` while keeping `xp_progress`.
@@ -179,10 +195,22 @@ impl PlayerVitals {
         vulnerable: bool,
         fall_epf: u8,
     ) -> f32 {
+        self.update_movement_with_modifiers(new_y, on_ground, vulnerable, fall_epf, 0.0, false)
+    }
+
+    pub fn update_movement_with_modifiers(
+        &mut self,
+        new_y: f64,
+        on_ground: bool,
+        vulnerable: bool,
+        fall_epf: u8,
+        jump_boost_reduction: f32,
+        slow_falling: bool,
+    ) -> f32 {
         let dy = new_y - self.last_y;
         self.last_y = new_y;
 
-        if !vulnerable {
+        if !vulnerable || slow_falling {
             self.fall_distance = 0.0;
             return 0.0;
         }
@@ -192,7 +220,7 @@ impl PlayerVitals {
         }
 
         if on_ground {
-            let dist = self.fall_distance;
+            let dist = (self.fall_distance - jump_boost_reduction.max(0.0)).max(0.0);
             self.fall_distance = 0.0;
             if dist > 3.25 {
                 let raw_dmg = (dist - 3.0).ceil();
@@ -234,10 +262,10 @@ impl PlayerVitals {
         }
         if !self.is_dead()
             && self.food >= 18
-            && self.health < MAX_HEALTH
+            && self.health < self.max_health
             && tick_number.is_multiple_of(80)
         {
-            self.health = (self.health + 1.0).min(MAX_HEALTH);
+            self.health = (self.health + 1.0).min(self.max_health);
             if self.saturation > 0.0 {
                 self.saturation = (self.saturation - 1.0).max(0.0);
             } else {

@@ -159,6 +159,21 @@ pub fn encode_entity_metadata_full(
     sprinting: bool,
     air_supply: i32,
 ) -> Vec<u8> {
+    encode_entity_metadata_with_effects(
+        entity_id, on_fire, sneaking, sprinting, false, false, air_supply,
+    )
+}
+
+/// Extended `SET_ENTITY_DATA` (`0x65`) including `FLAG_INVISIBLE` (`0x20`) and `FLAG_GLOWING` (`0x40`).
+pub fn encode_entity_metadata_with_effects(
+    entity_id: i32,
+    on_fire: bool,
+    sneaking: bool,
+    sprinting: bool,
+    invisible: bool,
+    glowing: bool,
+    air_supply: i32,
+) -> Vec<u8> {
     let mut w = PacketWriter::with_capacity(24);
     w.write_varint(entity_id);
 
@@ -172,6 +187,12 @@ pub fn encode_entity_metadata_full(
     }
     if sprinting {
         shared_flags |= 0x08; // FLAG_SPRINTING (1 << 3)
+    }
+    if invisible {
+        shared_flags |= 0x20; // FLAG_INVISIBLE (1 << 5)
+    }
+    if glowing {
+        shared_flags |= 0x40; // FLAG_GLOWING (1 << 6)
     }
     w.write_u8(0);
     w.write_varint(0);
@@ -188,6 +209,64 @@ pub fn encode_entity_metadata_full(
     w.write_varint(if sneaking { 5 } else { 0 }); // Pose.CROUCHING = 5, Pose.STANDING = 0
 
     // EOF_MARKER
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `AreaEffectCloud`:
+/// - Index `8` (`DATA_RADIUS`, `FLOAT = 3`)
+/// - Index `9` (`DATA_WAITING`, `BOOLEAN = 8`)
+/// - Index `10` (`DATA_PARTICLE`, `PARTICLE = 9` -> `entity_effect = 28` + `i32 argb_color`)
+pub fn encode_area_effect_cloud_metadata(
+    entity_id: i32,
+    radius: f32,
+    waiting: bool,
+    argb_color: i32,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(32);
+    w.write_varint(entity_id);
+    w.write_u8(8);
+    w.write_varint(3);
+    w.write_f32(radius.clamp(0.0, 32.0));
+    w.write_u8(9);
+    w.write_varint(8);
+    w.write_bool(waiting);
+    w.write_u8(10);
+    w.write_varint(9);
+    w.write_varint(28); // ParticleTypes.ENTITY_EFFECT = 28
+    w.write_i32(argb_color);
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
+/// Encodes bytecode-verified MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `Arrow`:
+/// - Index `11` (`ID_EFFECT_COLOR`, `INT = 1`)
+pub fn encode_tipped_arrow_metadata(entity_id: i32, argb_color: i32) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(12);
+    w.write_varint(entity_id);
+    w.write_u8(11);
+    w.write_varint(1);
+    w.write_varint(argb_color);
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
+/// Encodes `SET_ENTITY_DATA` (`0x65`) for `ThrowableItemProjectile` (`SplashPotion` / `LingeringPotion`):
+/// - Index `8` (`DATA_ITEM_STACK`, `ITEM_STACK = 7`)
+pub fn encode_thrown_potion_metadata(entity_id: i32, item_id: u32, potion_id: u8) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(24);
+    w.write_varint(entity_id);
+    w.write_u8(8);
+    w.write_varint(7);
+    crate::survival::write_optional_item_stack_full(
+        &mut w,
+        crate::survival::WireItemStack {
+            item_id,
+            count: 1,
+            potion_id: Some(potion_id),
+            ..Default::default()
+        },
+    );
     w.write_u8(0xFF);
     w.into_inner()
 }

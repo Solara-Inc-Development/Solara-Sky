@@ -1,8 +1,11 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use rayon::prelude::*;
-use sky_block_entity::{COOK_DURATION_TICKS, ChestBlockEntity, FurnaceBlockEntity};
-use sky_effects::PlayerEffects;
+use sky_block_entity::{
+    BrewingStandBlockEntity, COOK_DURATION_TICKS, ChestBlockEntity, FurnaceBlockEntity,
+};
+use sky_data::generated_effects::id as effect_id;
+use sky_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use sky_entity::{
     MobKind, PlayerVitals, WorldItemDrop, WorldMob, WorldXpOrb, compute_melee_knockback,
 };
@@ -11,7 +14,7 @@ use sky_inventory::{
     compute_anvil_output, compute_enchant_offers, compute_grindstone_output, count_bookshelves,
     roll_enchantments_for_slot,
 };
-use sky_projectile::WorldArrow;
+use sky_projectile::{WorldAreaEffectCloud, WorldArrow, WorldThrownPotion};
 use sky_protocol::config_play::{Difficulty, GameMode};
 use sky_protocol::packets::ProfileProperty;
 use sky_protocol::survival::WireItemStack;
@@ -69,6 +72,7 @@ pub fn to_wire_item(st: &ItemStack) -> WireItemStack<'_> {
         count: st.count,
         damage: st.damage,
         repair_cost: st.repair_cost,
+        potion_id: st.potion_id_opt(),
         enchantments: st.enchantments_slice(),
         stored_enchantments: st.is_enchanted_book(),
         custom_name: st.custom_name_str(),
@@ -220,12 +224,26 @@ pub struct FluidWorldTickOutcome {
     pub washed_drops: Vec<((i32, i32, i32), u32)>,
 }
 
+#[derive(Debug, Clone)]
+pub struct BrewingSyncUpdate {
+    pub player_id: i32,
+    pub container_id: i32,
+    pub state_id: i32,
+    pub slots: [ItemStack; 5],
+    pub data: [i16; 4],
+}
+
 #[derive(Debug, Default)]
 pub struct WorldTickOutcome {
     pub moved_mobs: Vec<WorldMob>,
     pub spawned_babies: Vec<WorldMob>,
     pub mob_meta_updates: Vec<(i32, bool, Option<bool>)>,
     pub moved_arrows: Vec<WorldArrow>,
+    pub moved_potions: Vec<WorldThrownPotion>,
+    pub potion_impacts: Vec<(i32, [f64; 3], bool, u8, i32)>,
+    pub pending_clouds: Vec<([f64; 3], u8, i32)>,
+    pub cloud_updates: Vec<(i32, f32, bool, i32)>,
+    pub applied_effects: Vec<(i32, u32, u8, i32)>,
     pub arrow_hit_mobs: Vec<(WorldMob, f32, bool)>,
     pub moved_xp_orbs: Vec<WorldXpOrb>,
     pub collected_xp_orbs: Vec<(i32, i32)>,
@@ -235,11 +253,12 @@ pub struct WorldTickOutcome {
     pub expired_effects: Vec<(i32, u32)>,
     pub healed_players: Vec<(i32, PlayerVitals)>,
     pub fluid_hurt_players: Vec<(i32, PlayerVitals)>,
-    pub metadata_updates: Vec<(i32, bool, bool, bool, i32)>,
+    pub metadata_updates: Vec<(i32, bool, bool, bool, bool, bool, i32)>,
     pub zombie_hits: Vec<(ConnectedPlayer, f32)>,
     pub slot_updates: Vec<(i32, usize, ItemStack)>,
     pub crack_updates: Vec<(i32, (i32, i32, i32), u8)>,
     pub furnace_updates: Vec<FurnaceSyncUpdate>,
+    pub brewing_updates: Vec<BrewingSyncUpdate>,
     pub picked_up_items: Vec<(i32, i32, u8, PlayerInventory)>,
     pub despawned_items: Vec<i32>,
 }
@@ -257,10 +276,13 @@ pub struct LiveWorld {
     players: RwLock<HashMap<i32, ConnectedPlayer>>,
     mobs: RwLock<HashMap<i32, WorldMob>>,
     arrows: RwLock<HashMap<i32, WorldArrow>>,
+    thrown_potions: RwLock<HashMap<i32, WorldThrownPotion>>,
+    area_clouds: RwLock<HashMap<i32, WorldAreaEffectCloud>>,
     item_drops: RwLock<HashMap<i32, WorldItemDrop>>,
     xp_orbs: RwLock<HashMap<i32, WorldXpOrb>>,
     chests: RwLock<HashMap<(i32, i32, i32), ChestBlockEntity>>,
     furnaces: RwLock<HashMap<(i32, i32, i32), FurnaceBlockEntity>>,
+    brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
     raining: AtomicBool,
     game_time: AtomicI64,
@@ -364,10 +386,13 @@ impl LiveWorld {
             players: RwLock::new(HashMap::new()),
             mobs: RwLock::new(initial_mobs),
             arrows: RwLock::new(HashMap::new()),
+            thrown_potions: RwLock::new(HashMap::new()),
+            area_clouds: RwLock::new(HashMap::new()),
             item_drops: RwLock::new(HashMap::new()),
             xp_orbs: RwLock::new(HashMap::new()),
             chests: RwLock::new(HashMap::new()),
             furnaces: RwLock::new(HashMap::new()),
+            brewing_stands: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
             raining: AtomicBool::new(false),
             game_time: AtomicI64::new(0),
@@ -643,6 +668,14 @@ impl LiveWorld {
         if let Some(mut f) = self.furnaces.write().expect("furnaces lock").remove(&pos) {
             out.extend(f.drain_all());
         }
+        if let Some(bs) = self
+            .brewing_stands
+            .write()
+            .expect("brewing_stands lock")
+            .remove(&pos)
+        {
+            out.extend(bs.non_empty_drops());
+        }
         out
     }
 
@@ -851,6 +884,28 @@ impl LiveWorld {
         pitch_deg: f32,
         power_level: u8,
     ) -> WorldArrow {
+        self.spawn_arrow_with_potion(
+            entity_id,
+            shooter_entity_id,
+            eye_pos,
+            yaw_deg,
+            pitch_deg,
+            power_level,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_arrow_with_potion(
+        &self,
+        entity_id: i32,
+        shooter_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        power_level: u8,
+        potion_id: Option<u8>,
+    ) -> WorldArrow {
         let arrow = WorldArrow::from_aim_with_power(
             entity_id,
             shooter_entity_id,
@@ -858,12 +913,64 @@ impl LiveWorld {
             yaw_deg,
             pitch_deg,
             power_level,
-        );
+        )
+        .with_potion(potion_id);
         self.arrows
             .write()
             .expect("arrows lock")
             .insert(entity_id, arrow.clone());
         arrow
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_thrown_potion(
+        &self,
+        entity_id: i32,
+        shooter_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        is_lingering: bool,
+        potion_id: u8,
+    ) -> WorldThrownPotion {
+        let proj = WorldThrownPotion::from_aim(
+            entity_id,
+            shooter_entity_id,
+            eye_pos,
+            yaw_deg,
+            pitch_deg,
+            is_lingering,
+            potion_id,
+        );
+        self.thrown_potions
+            .write()
+            .expect("thrown_potions lock")
+            .insert(entity_id, proj.clone());
+        proj
+    }
+
+    pub fn spawn_area_effect_cloud(
+        &self,
+        entity_id: i32,
+        position: [f64; 3],
+        potion_id: u8,
+        argb_color: i32,
+    ) -> WorldAreaEffectCloud {
+        let cloud = WorldAreaEffectCloud::new(entity_id, position, potion_id, argb_color);
+        self.area_clouds
+            .write()
+            .expect("area_clouds lock")
+            .insert(entity_id, cloud.clone());
+        cloud
+    }
+
+    pub fn snapshot_area_clouds(&self) -> Vec<WorldAreaEffectCloud> {
+        self.area_clouds
+            .read()
+            .expect("area_clouds lock")
+            .values()
+            .cloned()
+            .collect()
     }
 
     pub fn snapshot_xp_orbs(&self) -> Vec<WorldXpOrb> {
@@ -980,9 +1087,11 @@ impl LiveWorld {
             return hunger_changed.then_some((p.vitals, 0.0));
         }
         let fall_epf = p.inventory.fall_protection_epf();
-        let dmg = p
-            .vitals
-            .update_movement_with_epf(pos[1], on_ground, vulnerable, fall_epf);
+        let jump_red = p.effects.fall_distance_reduction();
+        let slow_fall = p.effects.has_slow_falling();
+        let dmg = p.vitals.update_movement_with_modifiers(
+            pos[1], on_ground, vulnerable, fall_epf, jump_red, slow_fall,
+        );
         (dmg > 0.0 || hunger_changed).then_some((p.vitals, dmg))
     }
 
@@ -1150,6 +1259,34 @@ impl LiveWorld {
                     menu,
                     slots: view.snapshot_all_slots(),
                     furnace_data: Some(fdata),
+                    extra_data: Vec::new(),
+                })
+            }
+            MenuKind::BrewingStand => {
+                let mut bguard = self.brewing_stands.write().expect("brewing_stands lock");
+                let stand = bguard.entry(block_pos).or_default();
+                let mut bslots = stand.items;
+                let bdata = [
+                    stand.brew_time as i16,
+                    stand.fuel as i16,
+                    stand.total_brew_time as i16,
+                    stand.total_fuel as i16,
+                ];
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut bslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: Some(bdata),
                     extra_data: Vec::new(),
                 })
             }
@@ -1444,6 +1581,32 @@ impl LiveWorld {
                     furnace.output = fslots[2];
                     drops
                 }
+                MenuKind::BrewingStand => {
+                    let pos = bpos?;
+                    let mut bguard = self.brewing_stands.write().expect("brewing_stands lock");
+                    let stand = bguard.entry(pos).or_default();
+                    let mut bslots = stand.items;
+                    let drops = {
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: &mut bslots,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
+                    };
+                    stand.items = bslots;
+                    extra_data.extend_from_slice(&[
+                        (0, stand.brew_time as i16),
+                        (1, stand.fuel as i16),
+                        (2, stand.total_brew_time as i16),
+                        (3, stand.total_fuel as i16),
+                    ]);
+                    drops
+                }
                 MenuKind::Enchantment => {
                     let mut view = WindowSlotView {
                         menu,
@@ -1568,6 +1731,22 @@ impl LiveWorld {
                     menu,
                     player_inv: &mut p.inventory,
                     container_slots: &mut fslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            MenuKind::BrewingStand => {
+                let pos = bpos?;
+                let mut bguard = self.brewing_stands.write().expect("brewing_stands lock");
+                let stand = bguard.entry(pos).or_default();
+                let mut bslots = stand.items;
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut bslots,
                     craft_grid: &mut p.container.craft_grid,
                     carried: &mut p.container.carried,
                     drag_slots: &mut p.container.drag_slots,
@@ -2050,6 +2229,39 @@ impl LiveWorld {
             }
         }
 
+        // Tick active Brewing Stands (400-tick brew & Blaze Powder fuel) & sync open viewers
+        {
+            let mut bguard = self.brewing_stands.write().expect("brewing_stands lock");
+            let mut changed_positions = HashSet::new();
+            for (&bpos, stand) in bguard.iter_mut() {
+                let (prog_changed, _) = stand.tick_brew();
+                if prog_changed {
+                    changed_positions.insert(bpos);
+                }
+            }
+            let pguard = self.players.read().expect("players lock");
+            for p in pguard.values() {
+                if p.container.menu == MenuKind::BrewingStand
+                    && let Some(bpos) = p.container.block_pos
+                    && let Some(stand) = bguard.get(&bpos)
+                    && (stand.brew_time > 0 || changed_positions.contains(&bpos))
+                {
+                    out.brewing_updates.push(BrewingSyncUpdate {
+                        player_id: p.entity_id,
+                        container_id: p.container.container_id,
+                        state_id: p.container.state_id,
+                        slots: stand.items,
+                        data: [
+                            stand.brew_time as i16,
+                            stand.fuel as i16,
+                            stand.total_brew_time as i16,
+                            stand.total_fuel as i16,
+                        ],
+                    });
+                }
+            }
+        }
+
         let mut pending_hostile_strikes: Vec<(i32, [f64; 3], f32)> = Vec::new();
         {
             let mut mguard = self.mobs.write().expect("mobs lock");
@@ -2191,13 +2403,36 @@ impl LiveWorld {
                         }
                     }
                 }
-                let (regen_hp, expired) = p.effects.tick(tick_number);
-                for eid in expired {
+                let was_invisible = p.effects.has_invisibility();
+                let was_glowing = p.effects.has_glowing();
+                let eff_out = p.effects.tick_detailed(tick_number);
+                p.vitals.max_health = 20.0 + p.effects.health_boost_bonus();
+                if p.vitals.health > p.vitals.max_health {
+                    p.vitals.health = p.vitals.max_health;
+                }
+                if !p.effects.has_effect(effect_id::ABSORPTION) && p.vitals.absorption > 0.0 {
+                    p.vitals.absorption = 0.0;
+                }
+                for eid in eff_out.expired {
                     out.expired_effects.push((p.entity_id, eid));
                 }
+                let inv_or_glow_changed = was_invisible != p.effects.has_invisibility()
+                    || was_glowing != p.effects.has_glowing();
                 let mut changed = false;
-                if regen_hp > 0.0 && !p.vitals.is_dead() && p.vitals.health < 20.0 {
-                    p.vitals.health = (p.vitals.health + regen_hp).min(20.0);
+                if eff_out.heal_hp > 0.0 && p.vitals.heal_amount(eff_out.heal_hp) {
+                    changed = true;
+                }
+                if eff_out.poison_damage > 0.0 && !p.vitals.is_dead() && p.vitals.health > 1.0 {
+                    p.vitals.health = (p.vitals.health - eff_out.poison_damage).max(1.0);
+                    changed = true;
+                }
+                if eff_out.wither_damage > 0.0 && !p.vitals.is_dead() {
+                    p.vitals.health = (p.vitals.health - eff_out.wither_damage).max(0.0);
+                    changed = true;
+                }
+                if eff_out.exhaustion_penalty > 0.0
+                    && p.vitals.add_exhaustion(eff_out.exhaustion_penalty)
+                {
                     changed = true;
                 }
                 if p.vitals.tick_natural(tick_number) {
@@ -2208,21 +2443,32 @@ impl LiveWorld {
                     .unwrap_or(&(false, false, false, false));
                 let vulnerable = matches!(p.game_mode, GameMode::Survival | GameMode::Adventure);
                 let armor_pts = p.inventory.total_armor_points();
-                let f_res = p
-                    .vitals
-                    .tick_fluids(head_w, feet_w, in_lava, in_fire, armor_pts, vulnerable);
+                let fire_res = p.effects.has_fire_resistance();
+                let f_res = p.vitals.tick_fluids(
+                    head_w && !p.effects.has_water_breathing(),
+                    feet_w,
+                    in_lava && !fire_res,
+                    in_fire && !fire_res,
+                    armor_pts,
+                    vulnerable,
+                );
+                if fire_res && p.vitals.fire_ticks > 0 {
+                    p.vitals.fire_ticks = 0;
+                }
                 if f_res.health_changed {
                     changed = true;
                 }
                 if f_res.hurt_by_fluid {
                     out.fluid_hurt_players.push((p.entity_id, p.vitals));
                 }
-                if f_res.air_changed || f_res.fire_changed {
+                if f_res.air_changed || f_res.fire_changed || inv_or_glow_changed {
                     out.metadata_updates.push((
                         p.entity_id,
                         p.vitals.fire_ticks > 0,
                         p.sneaking,
                         p.sprinting,
+                        p.effects.has_invisibility(),
+                        p.effects.has_glowing(),
                         p.vitals.air_supply,
                     ));
                 }
@@ -2274,6 +2520,14 @@ impl LiveWorld {
                     if let Some((mob_snap, hyaw, died)) =
                         self.attack_mob(mid, arrow.prev_position, arrow.damage)
                     {
+                        if let Some(pid) = arrow.potion_id {
+                            for spec in potion_effects(pid) {
+                                if spec.effect_id == effect_id::INSTANT_DAMAGE && !died {
+                                    let bonus = 6.0 * (1 << spec.amplifier.min(2)) as f32;
+                                    let _ = self.attack_mob(mid, arrow.position, bonus);
+                                }
+                            }
+                        }
                         if died && !mob_snap.is_baby {
                             out.breed_xp_spawns
                                 .push((mob_snap.position, mob_snap.kind.death_xp()));
@@ -2314,11 +2568,158 @@ impl LiveWorld {
                         ));
                         out.zombie_hits.push((victim, hyaw));
                     }
+                    if let Some(pot_id) = arrow.potion_id {
+                        let applied = self.apply_potion_to_player(pid, pot_id, 0.125);
+                        for (eff_id, amp, dur) in applied.effects {
+                            out.applied_effects.push((pid, eff_id, amp, dur));
+                        }
+                        if let Some(v) = applied.vitals_changed {
+                            out.healed_players.push((pid, v));
+                        }
+                    }
                     continue;
                 }
 
                 out.moved_arrows.push(arrow.clone());
                 aguard.insert(aid, arrow);
+            }
+        }
+
+        // Step thrown splash & lingering potions
+        {
+            let mut tguard = self.thrown_potions.write().expect("thrown_potions lock");
+            let t_ids: Vec<i32> = tguard.keys().copied().collect();
+            for tid in t_ids {
+                let Some(mut proj) = tguard.get(&tid).cloned() else {
+                    continue;
+                };
+                proj.step_flight();
+                let st = self.get_block(
+                    proj.position[0].floor() as i32,
+                    proj.position[1].floor() as i32,
+                    proj.position[2].floor() as i32,
+                );
+                let hit_block = !sky_world::placement::is_passable_state(st);
+                let hit_entity = {
+                    let pguard = self.players.read().expect("players lock");
+                    pguard.values().any(|p| {
+                        (p.entity_id != proj.shooter_entity_id || proj.ticks_alive > 4)
+                            && !p.vitals.is_dead()
+                            && ((p.position[0] - proj.position[0]).powi(2)
+                                + ((p.position[1] + 0.9) - proj.position[1]).powi(2)
+                                + (p.position[2] - proj.position[2]).powi(2))
+                                <= 0.65 * 0.65
+                    })
+                };
+                if hit_block || hit_entity || proj.ticks_alive >= 100 {
+                    tguard.remove(&tid);
+                    let argb = potion_color(proj.potion_id);
+                    out.despawned_items.push(tid);
+                    out.potion_impacts.push((
+                        tid,
+                        proj.position,
+                        proj.is_lingering,
+                        proj.potion_id,
+                        argb,
+                    ));
+                    if proj.is_lingering {
+                        out.pending_clouds
+                            .push((proj.position, proj.potion_id, argb));
+                    } else {
+                        let affected_ids: Vec<(i32, f32)> = {
+                            let pguard = self.players.read().expect("players lock");
+                            pguard
+                                .values()
+                                .filter(|p| {
+                                    !p.vitals.is_dead() && p.game_mode != GameMode::Spectator
+                                })
+                                .filter_map(|p| {
+                                    let dx = (p.position[0] - proj.position[0]).abs();
+                                    let dy = ((p.position[1] + 0.9) - proj.position[1]).abs();
+                                    let dz = (p.position[2] - proj.position[2]).abs();
+                                    if dx <= 4.0 && dy <= 2.0 && dz <= 4.0 {
+                                        let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                                        if d <= 4.0 {
+                                            Some((
+                                                p.entity_id,
+                                                (1.0 - d / 4.0).clamp(0.25, 1.0) as f32,
+                                            ))
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect()
+                        };
+                        for (pid, scale) in affected_ids {
+                            let applied = self.apply_potion_to_player(pid, proj.potion_id, scale);
+                            for (eff_id, amp, dur) in applied.effects {
+                                out.applied_effects.push((pid, eff_id, amp, dur));
+                            }
+                            if let Some(v) = applied.vitals_changed {
+                                out.healed_players.push((pid, v));
+                            }
+                        }
+                    }
+                } else {
+                    out.moved_potions.push(proj.clone());
+                    tguard.insert(tid, proj);
+                }
+            }
+        }
+
+        // Step active lingering AreaEffectClouds (`radius`, periodic effects & despawn)
+        {
+            let mut cguard = self.area_clouds.write().expect("area_clouds lock");
+            let c_ids: Vec<i32> = cguard.keys().copied().collect();
+            for cid in c_ids {
+                let Some(mut cloud) = cguard.get(&cid).cloned() else {
+                    continue;
+                };
+                let can_apply = cloud.step_tick();
+                if can_apply {
+                    let inside: Vec<i32> = {
+                        let pguard = self.players.read().expect("players lock");
+                        let r2 = f64::from(cloud.radius) * f64::from(cloud.radius);
+                        pguard
+                            .values()
+                            .filter(|p| !p.vitals.is_dead() && p.game_mode != GameMode::Spectator)
+                            .filter(|p| {
+                                let dx = p.position[0] - cloud.position[0];
+                                let dz = p.position[2] - cloud.position[2];
+                                let dy = (p.position[1] - cloud.position[1]).abs();
+                                dx * dx + dz * dz <= r2 && dy <= 2.0
+                            })
+                            .map(|p| p.entity_id)
+                            .collect()
+                    };
+                    for pid in inside {
+                        cloud.consume_on_use();
+                        let applied = self.apply_potion_to_player(pid, cloud.potion_id, 0.25);
+                        for (eff_id, amp, dur) in applied.effects {
+                            out.applied_effects.push((pid, eff_id, amp, dur));
+                        }
+                        if let Some(v) = applied.vitals_changed {
+                            out.healed_players.push((pid, v));
+                        }
+                    }
+                }
+                if cloud.is_expired() {
+                    cguard.remove(&cid);
+                    out.despawned_items.push(cid);
+                } else {
+                    if tick_number.is_multiple_of(5) {
+                        out.cloud_updates.push((
+                            cid,
+                            cloud.radius,
+                            cloud.ticks_alive < cloud.wait_ticks,
+                            cloud.argb_color,
+                        ));
+                    }
+                    cguard.insert(cid, cloud);
+                }
             }
         }
 
@@ -2639,4 +3040,68 @@ impl LiveWorld {
         };
         Some((snap, p.inventory.clone()))
     }
+
+    /// Applies all instant + timed effects of `potion_id` (`0..=45`) scaled by `duration_scale` to `entity_id`.
+    pub fn apply_potion_to_player(
+        &self,
+        entity_id: i32,
+        potion_id: u8,
+        duration_scale: f32,
+    ) -> AppliedPotionOutcome {
+        let mut out = AppliedPotionOutcome::default();
+        let mut pguard = self.players.write().expect("players lock");
+        let Some(p) = pguard.get_mut(&entity_id) else {
+            return out;
+        };
+        let specs = potion_effects(potion_id);
+        let mut vitals_dirty = false;
+        for &spec in specs {
+            if is_instantaneous(spec.effect_id) {
+                match spec.effect_id {
+                    effect_id::INSTANT_HEALTH => {
+                        let hp = 4.0 * (1 << spec.amplifier.min(3)) as f32 * duration_scale;
+                        if p.vitals.heal_amount(hp) {
+                            vitals_dirty = true;
+                        }
+                    }
+                    effect_id::INSTANT_DAMAGE => {
+                        let dmg = 6.0 * (1 << spec.amplifier.min(3)) as f32 * duration_scale;
+                        if p.vitals.apply_damage_with_armor(dmg, 0) > 0.0 {
+                            vitals_dirty = true;
+                        }
+                    }
+                    effect_id::SATURATION => {
+                        let food = (spec.amplifier as i32 + 1).max(1);
+                        p.vitals.food = (p.vitals.food + food).min(20);
+                        p.vitals.saturation =
+                            (p.vitals.saturation + (food as f32) * 2.0).min(p.vitals.food as f32);
+                        vitals_dirty = true;
+                    }
+                    _ => {}
+                }
+            } else {
+                let dur = ((spec.duration_ticks as f32) * duration_scale)
+                    .round()
+                    .max(1.0) as i32;
+                p.effects.apply(spec.effect_id, spec.amplifier, dur);
+                if spec.effect_id == effect_id::ABSORPTION {
+                    p.vitals.absorption =
+                        p.vitals.absorption.max(4.0 * f32::from(spec.amplifier + 1));
+                } else if spec.effect_id == effect_id::HEALTH_BOOST {
+                    p.vitals.max_health = 20.0 + p.effects.health_boost_bonus();
+                }
+                out.effects.push((spec.effect_id, spec.amplifier, dur));
+            }
+        }
+        if vitals_dirty {
+            out.vitals_changed = Some(p.vitals);
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AppliedPotionOutcome {
+    pub effects: Vec<(u32, u8, i32)>,
+    pub vitals_changed: Option<PlayerVitals>,
 }

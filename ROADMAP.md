@@ -21,11 +21,9 @@ See [PHASES.md](./PHASES.md) for the per-phase table.
 - Sound events, skin/cape forwarding, singleplayer loopback mode, seeds & core admin commands.
 - Enchanting, Anvil, Grindstone, core enchantments, XP orbs, crops, bone meal, animal breeding & shears.
 
-## Stage 2: Beat-the-Game Progression (`Phases 19–25`) — NEXT STAGE
-- Brewing and all `40` effects; boats, minecarts, horses, fishing.
-- **The Nether** (portals, fortresses, bastions, piglins, **Wither**, beacons, Netherite smithing).
-- **The End** (strongholds, **Ender Dragon**, End Cities, shulkers, **Elytra**).
-- Advancements, statistics, Hardcore & Spectator.
+## Stage 2: Beat-the-Game Progression (`Phases 19–25`) — IN PROGRESS (`Phase 19` DONE)
+- [x] **Phase 19:** Brewing Stand, all `40` status effects, splash & lingering potions, `AreaEffectCloud`, and tipped arrows.
+- [ ] **Phase 20–25:** Boats, minecarts, horses, fishing, **The Nether** (portals, fortresses, bastions, piglins, **Wither**, beacons, Netherite smithing), **The End** (strongholds, **Ender Dragon**, End Cities, shulkers, **Elytra**), Advancements, statistics, Hardcore & Spectator.
 
 ## Stage 3: Redstone & Automation (`Phases 26–29`)
 - Full `0..15` redstone, repeaters, comparators, pistons (`12`-block push + slime/honey), hoppers, dispensers, crafter, observers, TNT explosions, falling blocks, armor stands.

@@ -1,6 +1,6 @@
 # PHASES.md — Solara-Sky Development Phases (`Phase 0` – `Phase 45`)
 
-> **Overall Progress:** `19 / 46` Phases (`Stage 0 & Stage 1: Phases 0–18` Complete; `Phases 19–45` Planned)  
+> **Overall Progress:** `20 / 46` Phases (`Stage 0`, `Stage 1`, and `Phase 19` Complete; `Phases 20–45` Planned)  
 > **Structure:** `7` Stages (`Stage 0` – `Stage 6`) — **Playable-First**: Stage 1 delivers a fully playable survival game before later stages add more content.  
 > **Target:** Complete, optimized Vanilla Minecraft: Java Edition `26.3` (`777`) server
 
@@ -33,14 +33,14 @@
 | **Phase 15** | Water & Lava Cellular Flow (`0..7`), Buckets, Cobble/Stone/Obsidian Generation, Drowning & Fire/Lava Damage | **Completed** (`fabb0ef`) |
 | **Phase 16** | Server Sound Event Dispatch (`SOUND` / `SOUND_ENTITY`) & Mojang Skin/Cape Profile Forwarding | **Completed** (`55750a9`) |
 | **Phase 17** | Singleplayer Loopback Mode (local launch by a client), World Seeds & Core Admin Commands (`/seed`, `/gamemode`, `/tp`, `/give`, `/kill`, `/difficulty`) | **Completed** (`d96ac7f`) |
-| **Phase 18** | Enchanting Table, Anvil, Grindstone, Core Enchantments, XP Orbs, Crops, Bone Meal, Animal Breeding & Shears | **Completed** |
+| **Phase 18** | Enchanting Table, Anvil, Grindstone, Core Enchantments, XP Orbs, Crops, Bone Meal, Animal Breeding & Shears | **Completed** (`e4d392e`) |
 
-## Stage 2 — Beat-the-Game Progression: Nether, End, Bosses & Mobility (`Phases 19–25`) — NEXT STAGE
+## Stage 2 — Beat-the-Game Progression: Nether, End, Bosses & Mobility (`Phases 19–25`) — IN PROGRESS
 
 | Phase | Title | Status |
 | :--- | :--- | :--- |
-| **Phase 19** | Brewing Stand, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows | Planned (next, on approval) |
-| **Phase 20** | Boats, Minecarts & Rails, Horses/Donkeys/Mules, Leads & Fishing | Planned |
+| **Phase 19** | Brewing Stand, All `40` Vanilla Effects, Splash/Lingering Potions & Tipped Arrows | **Completed** (2026-12-15) |
+| **Phase 20** | Boats, Minecarts & Rails, Horses/Donkeys/Mules, Leads & Fishing | Planned (next, on approval) |
 | **Phase 21** | The Nether Dimension (`1:8` Portals, `5` Biomes, Fortresses, Bastions, Respawn Anchor) | Planned |
 | **Phase 22** | Nether Mobs, Piglin Bartering, Smithing (Netherite + Armor Trims), **Wither Boss** & Beacons | Planned |
 | **Phase 23** | Strongholds, Eyes of Ender, The End & **Ender Dragon** Boss Fight | Planned |

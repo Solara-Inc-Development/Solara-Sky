@@ -12,6 +12,7 @@ pub enum MenuKind {
     DoubleChest,  // 5 = minecraft:generic_9x6
     Anvil,        // 8 = minecraft:anvil
     BlastFurnace, // 10 = minecraft:blast_furnace
+    BrewingStand, // 11 = minecraft:brewing_stand
     Crafting,     // 12 = minecraft:crafting
     Enchantment,  // 13 = minecraft:enchantment
     Furnace,      // 14 = minecraft:furnace
@@ -27,6 +28,7 @@ impl MenuKind {
             Self::DoubleChest => Some(5),
             Self::Anvil => Some(8),
             Self::BlastFurnace => Some(10),
+            Self::BrewingStand => Some(11),
             Self::Crafting => Some(12),
             Self::Enchantment => Some(13),
             Self::Furnace => Some(14),
@@ -42,6 +44,7 @@ impl MenuKind {
             Self::DoubleChest => "Large Chest",
             Self::Anvil => "Repair & Name",
             Self::BlastFurnace => "Blast Furnace",
+            Self::BrewingStand => "Brewing Stand",
             Self::Crafting => "Crafting",
             Self::Enchantment => "Enchant",
             Self::Furnace => "Furnace",
@@ -57,6 +60,7 @@ impl MenuKind {
             Self::Chest => 63,  // 0..27 chest, 27..54 main, 54..63 hotbar
             Self::DoubleChest => 90, // 0..54 chest, 54..81 main, 81..90 hotbar
             Self::Enchantment => 38, // 0 item, 1 lapis, 2..29 main, 29..38 hotbar
+            Self::BrewingStand => 41, // 0..3 bottles, 3 reagent, 4 fuel, 5..32 main, 32..41 hotbar
             Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => {
                 39
             } // 0..3 station slots, 3..30 main, 30..39 hotbar
@@ -70,6 +74,7 @@ impl MenuKind {
             Self::Chest => 27,
             Self::DoubleChest => 54,
             Self::Enchantment => 2,
+            Self::BrewingStand => 5,
             Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => 3,
         }
     }
@@ -398,10 +403,50 @@ static SHAPED_RECIPES: &[ShapedPattern] = &[
         ],
         output: ItemStack::new(item_id::GRINDSTONE, 1),
     },
+    ShapedPattern {
+        w: 3,
+        h: 2,
+        cells: &[0, item_id::BLAZE_ROD, 0, COBBLE, COBBLE, COBBLE],
+        output: ItemStack::new(item_id::BREWING_STAND, 1),
+    },
+    ShapedPattern {
+        w: 3,
+        h: 2,
+        cells: &[item_id::GLASS, 0, item_id::GLASS, 0, item_id::GLASS, 0],
+        output: ItemStack::new(item_id::GLASS_BOTTLE, 3),
+    },
 ];
 
-/// Evaluates `2x2` or `3x3` crafting grid contents against shaped & shapeless Survival recipes.
+/// Evaluates `2x2` or `3x3` crafting grid contents against shaped & shapeless Survival recipes,
+/// including `minecraft:crafting_imbue` Tipped Arrows (`8 arrow + 1 lingering_potion`).
 pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemStack> {
+    if grid_side == 3 && grid.len() >= 9 {
+        let mut arrow_cnt = 0usize;
+        let mut lingering = None;
+        for &st in &grid[..9] {
+            if st.is_empty() {
+                continue;
+            }
+            if st.item_id == item_id::ARROW {
+                arrow_cnt += 1;
+            } else if st.item_id == item_id::LINGERING_POTION && lingering.is_none() {
+                lingering = Some(st);
+            } else {
+                lingering = None;
+                arrow_cnt = 0;
+                break;
+            }
+        }
+        if arrow_cnt == 8
+            && let Some(ling) = lingering
+        {
+            return Some(ItemStack::with_potion(
+                item_id::TIPPED_ARROW,
+                8,
+                ling.potion_id_opt().unwrap_or(0),
+            ));
+        }
+    }
     if let Some(dp) = crate::datapack::active_datapack()
         && let Some(res) = dp.match_crafting_grid(grid, grid_side as u8, grid_side as u8)
     {
@@ -426,6 +471,9 @@ pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemS
     }
     if non_empty.as_slice() == [item_id::BONE] {
         return Some(ItemStack::new(item_id::BONE_MEAL, 3));
+    }
+    if non_empty.as_slice() == [item_id::BLAZE_ROD] {
+        return Some(ItemStack::new(item_id::BLAZE_POWDER, 2));
     }
 
     // 2. Shaped bounding box
@@ -471,12 +519,7 @@ pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemS
 }
 
 fn can_stack_together(a: ItemStack, b: ItemStack) -> bool {
-    !a.is_empty()
-        && !b.is_empty()
-        && a.item_id == b.item_id
-        && !a.has_metadata()
-        && !b.has_metadata()
-        && a.max_stack_size() > 1
+    a.can_stack_with(&b) && a.max_stack_size() > 1
 }
 
 /// Unified mutable view over any open Vanilla window (`Player`, `Crafting`, `Chest`, `Furnace`, etc.).
@@ -558,6 +601,17 @@ impl<'a> WindowSlotView<'a> {
                     ItemStack::EMPTY
                 }
             }
+            MenuKind::BrewingStand => {
+                if slot < 5 {
+                    self.container_slots.get(slot).copied().unwrap_or_default()
+                } else if slot < 32 {
+                    self.player_inv.main[slot - 5 + 9]
+                } else if slot < 41 {
+                    self.player_inv.main[slot - 32]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
             MenuKind::Anvil
             | MenuKind::Grindstone
             | MenuKind::Furnace
@@ -632,6 +686,17 @@ impl<'a> WindowSlotView<'a> {
                     self.player_inv.main[slot - 29] = val;
                 }
             }
+            MenuKind::BrewingStand => {
+                if slot < 5 {
+                    if let Some(s) = self.container_slots.get_mut(slot) {
+                        *s = val;
+                    }
+                } else if slot < 32 {
+                    self.player_inv.main[slot - 5 + 9] = val;
+                } else if slot < 41 {
+                    self.player_inv.main[slot - 32] = val;
+                }
+            }
             MenuKind::Anvil
             | MenuKind::Grindstone
             | MenuKind::Furnace
@@ -682,6 +747,17 @@ impl<'a> WindowSlotView<'a> {
         if self.menu == MenuKind::Enchantment && slot == 0 && !stack.is_empty() {
             return stack.count == 1 || self.get_slot(0).is_empty();
         }
+        if self.menu == MenuKind::BrewingStand && !stack.is_empty() {
+            return match slot {
+                0..=2 => {
+                    crate::brewing::is_potion_bottle(stack.item_id)
+                        && (stack.count == 1 || self.get_slot(slot).is_empty())
+                }
+                3 => crate::brewing::is_brewing_reagent(stack.item_id),
+                4 => crate::brewing::is_brewing_fuel(stack.item_id),
+                _ => true,
+            };
+        }
         !(matches!(
             self.menu,
             MenuKind::Anvil
@@ -701,7 +777,7 @@ impl<'a> WindowSlotView<'a> {
             return ItemStack::EMPTY;
         }
         let max_s = stack.max_stack_size();
-        if !stack.has_metadata() && max_s > 1 {
+        if max_s > 1 {
             for idx in range.clone() {
                 let cur = self.get_slot(idx);
                 if can_stack_together(cur, stack) && cur.count < max_s {
@@ -718,7 +794,9 @@ impl<'a> WindowSlotView<'a> {
         }
         for idx in range {
             if self.get_slot(idx).is_empty() && self.can_place_in_slot(idx, stack) {
-                let take = if self.menu == MenuKind::Enchantment && idx == 0 {
+                let take = if (self.menu == MenuKind::Enchantment && idx == 0)
+                    || (self.menu == MenuKind::BrewingStand && (0..=2).contains(&idx))
+                {
                     1
                 } else {
                     max_s.min(stack.count)
@@ -953,6 +1031,21 @@ impl<'a> WindowSlotView<'a> {
                     }
                 } else if matches!(self.menu, MenuKind::Chest | MenuKind::DoubleChest) {
                     self.move_into_range(cur, 0..cont_n)
+                } else if self.menu == MenuKind::BrewingStand {
+                    if crate::brewing::is_brewing_fuel(cur.item_id) {
+                        let rem = self.move_into_range(cur, 4..5);
+                        if !rem.is_empty() && crate::brewing::is_brewing_reagent(rem.item_id) {
+                            self.move_into_range(rem, 3..4)
+                        } else {
+                            rem
+                        }
+                    } else if crate::brewing::is_brewing_reagent(cur.item_id) {
+                        self.move_into_range(cur, 3..4)
+                    } else if crate::brewing::is_potion_bottle(cur.item_id) {
+                        self.move_into_range(cur, 0..3)
+                    } else {
+                        cur
+                    }
                 } else {
                     self.move_into_range(cur, 0..2)
                 };

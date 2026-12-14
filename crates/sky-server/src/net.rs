@@ -17,13 +17,16 @@ use sky_api::{
 use sky_command::complete_command_input;
 use sky_data::generated_effects::id as effect_id;
 use sky_data::generated_items::id as item_id;
-use sky_effects::{PlayerEffects, effect_id_from_name};
+use sky_effects::{
+    PlayerEffects, effect_id_from_name, effect_name, is_instantaneous, potion_color,
+    potion_id_from_name, potion_name,
+};
 use sky_entity::{MobKind, PlayerVitals, WorldItemDrop, WorldXpOrb, block_survival_drop};
 use sky_inventory::recipes::CORE_RECIPES;
 use sky_inventory::{
     ClickMode, ItemStack, MenuKind, PlayerInventory, ToolCategory, ToolTier, ench_id,
 };
-use sky_projectile::WorldArrow;
+use sky_projectile::{WorldAreaEffectCloud, WorldArrow};
 use sky_protocol::buf::{PacketReader, PacketWriter};
 use sky_protocol::config_play::{
     AcceptTeleportC2s, Difficulty, GAME_EVENT_CHANGE_GAME_MODE, GAME_EVENT_START_WAITING_CHUNKS,
@@ -36,10 +39,12 @@ use sky_protocol::config_play::{
 };
 use sky_protocol::crypto::{MinecraftCipher, mojang_server_hash};
 use sky_protocol::entities::{
-    PlayerInfoEntry, encode_add_entity, encode_add_player_entity, encode_entity_metadata_ageable,
-    encode_entity_metadata_full, encode_entity_pose_and_flags, encode_experience_orb_metadata,
-    encode_player_info_add, encode_player_info_remove, encode_remove_entities,
-    encode_teleport_entity,
+    PlayerInfoEntry, encode_add_entity, encode_add_player_entity,
+    encode_area_effect_cloud_metadata, encode_entity_metadata_ageable, encode_entity_metadata_full,
+    encode_entity_metadata_with_effects, encode_entity_pose_and_flags,
+    encode_experience_orb_metadata, encode_player_info_add, encode_player_info_remove,
+    encode_remove_entities, encode_teleport_entity, encode_thrown_potion_metadata,
+    encode_tipped_arrow_metadata,
 };
 use sky_protocol::error::ProtocolError;
 use sky_protocol::frame::{MAX_WIRE_FRAME_BYTES, decode_frame_body, encode_frame};
@@ -1050,35 +1055,54 @@ async fn execute_command(
         }
         "give" => {
             let Some(&first) = parts.get(1) else {
-                send_chat(conn, "Usage: /give [player] <item> [count]").await?;
+                send_chat(
+                    conn,
+                    "Usage: /give [player] <item> [potion_type_or_count] [count]",
+                )
+                .await?;
                 return Ok(());
             };
-            let (target_eid, target_name, item_name, count_idx) = if ItemStack::from_key(first, 1)
-                .is_none()
-                && let Some(&item_arg) = parts.get(2)
-            {
-                if first == "@s" || first.eq_ignore_ascii_case(sender_username) {
-                    (entity_id, sender_username.to_owned(), item_arg, 3)
-                } else {
-                    if !is_op {
-                        send_chat(conn, "You do not have operator permission.").await?;
-                        return Ok(());
+            let (target_eid, target_name, item_idx) =
+                if ItemStack::from_key(first, 1).is_none() && parts.get(2).is_some() {
+                    if first == "@s" || first.eq_ignore_ascii_case(sender_username) {
+                        (entity_id, sender_username.to_owned(), 2usize)
+                    } else {
+                        if !is_op {
+                            send_chat(conn, "You do not have operator permission.").await?;
+                            return Ok(());
+                        }
+                        let Some(found) = state.world.find_player_by_name(first) else {
+                            send_chat(conn, &format!("Player '{first}' is not online.")).await?;
+                            return Ok(());
+                        };
+                        (found.0, found.1, 2usize)
                     }
-                    let Some(found) = state.world.find_player_by_name(first) else {
-                        send_chat(conn, &format!("Player '{first}' is not online.")).await?;
-                        return Ok(());
-                    };
-                    (found.0, found.1, item_arg, 3)
-                }
+                } else {
+                    (entity_id, sender_username.to_owned(), 1usize)
+                };
+            let item_name = parts[item_idx];
+            let next_arg = parts.get(item_idx + 1).copied();
+            let (potion_opt, count_idx) = if let Some(arg) = next_arg
+                && let Some(pid) = potion_id_from_name(arg)
+                && matches!(
+                    item_name.trim_start_matches("minecraft:"),
+                    "potion" | "splash_potion" | "lingering_potion" | "tipped_arrow"
+                ) {
+                (Some(pid), item_idx + 2)
             } else {
-                (entity_id, sender_username.to_owned(), first, 2)
+                (None, item_idx + 1)
             };
             let count: u8 = parts
                 .get(count_idx)
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(1)
                 .clamp(1, 64);
-            if let Some(stack) = ItemStack::from_key(item_name, count) {
+            if let Some(mut stack) = ItemStack::from_key(item_name, count) {
+                if let Some(pid) = potion_opt {
+                    stack = ItemStack::with_potion(stack.item_id, count, pid);
+                } else if stack.is_potion_bottle() {
+                    stack = ItemStack::with_potion(stack.item_id, 1, 0);
+                }
                 if let Some(inv) = state.world.mutate_player(target_eid, |p| {
                     let _ = p.inventory.insert(stack);
                     p.inventory.clone()
@@ -1095,9 +1119,12 @@ async fn execute_command(
                         }
                     }
                 }
+                let pot_label = potion_opt
+                    .map(|p| format!(" ({})", potion_name(p)))
+                    .unwrap_or_default();
                 send_chat(
                     conn,
-                    &format!("Gave {count}x {item_name} to {target_name}."),
+                    &format!("Gave {count}x {item_name}{pot_label} to {target_name}."),
                 )
                 .await?;
             } else {
@@ -1259,13 +1286,24 @@ async fn execute_command(
             let Some(&eff_name) = parts.get(1) else {
                 send_chat(
                     conn,
-                    "Usage: /effect <speed|strength|regeneration|resistance|night_vision|clear> [seconds]",
+                    "Usage: /effect <effect_name|clear> [seconds] [amplifier]",
                 )
                 .await?;
                 return Ok(());
             };
             if eff_name.eq_ignore_ascii_case("clear") {
-                if let Some(removed) = state.world.mutate_player(entity_id, |p| p.effects.clear()) {
+                if let Some((removed, meta)) = state.world.mutate_player(entity_id, |p| {
+                    let rem = p.effects.clear();
+                    p.vitals.max_health = 20.0;
+                    p.vitals.absorption = 0.0;
+                    let m = (
+                        p.vitals.fire_ticks > 0,
+                        p.sneaking,
+                        p.sprinting,
+                        p.vitals.air_supply,
+                    );
+                    (rem, m)
+                }) {
                     for eid in &removed {
                         conn.send_packet(
                             s2c::REMOVE_MOB_EFFECT,
@@ -1273,6 +1311,12 @@ async fn execute_command(
                         )
                         .await?;
                     }
+                    state.world.broadcast_all(
+                        s2c::SET_ENTITY_DATA,
+                        encode_entity_metadata_with_effects(
+                            entity_id, meta.0, meta.1, meta.2, false, false, meta.3,
+                        ),
+                    );
                     send_chat(conn, &format!("Cleared {} status effects.", removed.len())).await?;
                 }
                 return Ok(());
@@ -1280,7 +1324,7 @@ async fn execute_command(
             let Some(eid) = effect_id_from_name(eff_name) else {
                 send_chat(
                     conn,
-                    "Supported effects: speed, strength, regeneration, resistance, night_vision, clear",
+                    "Unknown effect (all 40 MC 26.3 effects supported, e.g. speed, haste, poison, wither, slow_falling, clear).",
                 )
                 .await?;
                 return Ok(());
@@ -1290,16 +1334,78 @@ async fn execute_command(
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(30)
                 .clamp(1, 3600);
+            let amp: u8 = parts
+                .get(3)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0)
+                .clamp(0, 9);
             let ticks = secs * 20;
-            state.world.mutate_player(entity_id, |p| {
-                p.effects.apply(eid, 0, ticks);
-            });
-            conn.send_packet(
-                s2c::UPDATE_MOB_EFFECT,
-                &encode_update_mob_effect(entity_id, eid, 0, ticks),
-            )
-            .await?;
-            send_chat(conn, &format!("Applied {eff_name} for {secs}s.")).await?;
+            if is_instantaneous(eid) {
+                if let Some(vitals) = state.world.mutate_player(entity_id, |p| {
+                    match eid {
+                        effect_id::INSTANT_HEALTH => {
+                            let hp = 4.0 * (1 << amp.min(3)) as f32;
+                            p.vitals.heal_amount(hp);
+                        }
+                        effect_id::INSTANT_DAMAGE => {
+                            let dmg = 6.0 * (1 << amp.min(3)) as f32;
+                            p.vitals.apply_damage_with_armor(dmg, 0);
+                        }
+                        effect_id::SATURATION => {
+                            let food = i32::from(amp) + 1;
+                            p.vitals.food = (p.vitals.food + food).min(20);
+                            p.vitals.saturation = (p.vitals.saturation + (food as f32) * 2.0)
+                                .min(p.vitals.food as f32);
+                        }
+                        _ => {}
+                    }
+                    p.vitals
+                }) {
+                    conn.send_packet(
+                        s2c::SET_HEALTH,
+                        &encode_set_health(vitals.health, vitals.food, vitals.saturation),
+                    )
+                    .await?;
+                }
+                send_chat(conn, &format!("Triggered instant {}.", effect_name(eid))).await?;
+            } else {
+                if let Some((on_fire, sneak, sprint, inv, glow, air)) =
+                    state.world.mutate_player(entity_id, |p| {
+                        p.effects.apply(eid, amp, ticks);
+                        if eid == effect_id::ABSORPTION {
+                            p.vitals.absorption = p.vitals.absorption.max(4.0 * f32::from(amp + 1));
+                        } else if eid == effect_id::HEALTH_BOOST {
+                            p.vitals.max_health = 20.0 + p.effects.health_boost_bonus();
+                        }
+                        (
+                            p.vitals.fire_ticks > 0,
+                            p.sneaking,
+                            p.sprinting,
+                            p.effects.has_invisibility(),
+                            p.effects.has_glowing(),
+                            p.vitals.air_supply,
+                        )
+                    })
+                    && (eid == effect_id::INVISIBILITY || eid == effect_id::GLOWING)
+                {
+                    state.world.broadcast_all(
+                        s2c::SET_ENTITY_DATA,
+                        encode_entity_metadata_with_effects(
+                            entity_id, on_fire, sneak, sprint, inv, glow, air,
+                        ),
+                    );
+                }
+                conn.send_packet(
+                    s2c::UPDATE_MOB_EFFECT,
+                    &encode_update_mob_effect(entity_id, eid, amp, ticks),
+                )
+                .await?;
+                send_chat(
+                    conn,
+                    &format!("Applied {} {} for {secs}s.", effect_name(eid), amp + 1),
+                )
+                .await?;
+            }
         }
         "time" => {
             let token = match (parts.get(1).copied(), parts.get(2).copied()) {
@@ -2012,6 +2118,37 @@ async fn handle_play(
             ),
         )
         .await?;
+        if let Some(pid) = arrow.potion_id {
+            conn.send_packet(
+                s2c::SET_ENTITY_DATA,
+                &encode_tipped_arrow_metadata(arrow.entity_id, potion_color(pid)),
+            )
+            .await?;
+        }
+    }
+    for cloud in state.world.snapshot_area_clouds() {
+        conn.send_packet(
+            s2c::ADD_ENTITY,
+            &encode_add_entity(
+                cloud.entity_id,
+                cloud.uuid,
+                WorldAreaEffectCloud::PROTOCOL_ENTITY_TYPE,
+                cloud.position,
+                0.0,
+                0.0,
+            ),
+        )
+        .await?;
+        conn.send_packet(
+            s2c::SET_ENTITY_DATA,
+            &encode_area_effect_cloud_metadata(
+                cloud.entity_id,
+                cloud.radius,
+                cloud.ticks_alive < cloud.wait_ticks,
+                cloud.argb_color,
+            ),
+        )
+        .await?;
     }
 
     let (gt, dt) = state.world.clock_snapshot();
@@ -2541,40 +2678,160 @@ async fn handle_play(
                                     )
                                     .await?;
                                 }
+                            } else if held_now.item_id == item_id::POTION {
+                                let pid = held_now.potion_id_opt().unwrap_or(0);
+                                let applied = state.world.apply_potion_to_player(entity_id, pid, 1.0);
+                                for (eff_id, amp, dur) in applied.effects {
+                                    conn.send_packet(
+                                        s2c::UPDATE_MOB_EFFECT,
+                                        &encode_update_mob_effect(entity_id, eff_id, amp, dur),
+                                    )
+                                    .await?;
+                                }
+                                if let Some(vitals) = applied.vitals_changed {
+                                    conn.send_packet(
+                                        s2c::SET_HEALTH,
+                                        &encode_set_health(
+                                            vitals.health,
+                                            vitals.food,
+                                            vitals.saturation,
+                                        ),
+                                    )
+                                    .await?;
+                                }
+                                if game_mode != GameMode::Creative
+                                    && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
+                                        p.inventory.main[held_slot] =
+                                            ItemStack::new(item_id::GLASS_BOTTLE, 1);
+                                        p.inventory.main[held_slot]
+                                    })
+                                {
+                                    conn.send_packet(
+                                        s2c::SET_PLAYER_INVENTORY,
+                                        &encode_set_player_inventory_slot_full(
+                                            held_slot,
+                                            to_wire_item(&slot_after),
+                                        ),
+                                    )
+                                    .await?;
+                                }
+                                crate::sounds::broadcast_drink_sound(&state.world, entity_id);
+                            } else if held_now.item_id == item_id::SPLASH_POTION
+                                || held_now.item_id == item_id::LINGERING_POTION
+                            {
+                                let is_lingering = held_now.item_id == item_id::LINGERING_POTION;
+                                let pid = held_now.potion_id_opt().unwrap_or(0);
+                                let proj_id = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                let eye = [player_pos[0], player_pos[1] + 1.62, player_pos[2]];
+                                let proj = state.world.spawn_thrown_potion(
+                                    proj_id,
+                                    entity_id,
+                                    eye,
+                                    y_rot,
+                                    x_rot,
+                                    is_lingering,
+                                    pid,
+                                );
+                                state.world.broadcast_all(
+                                    s2c::ADD_ENTITY,
+                                    encode_add_entity(
+                                        proj.entity_id,
+                                        proj.uuid,
+                                        proj.protocol_entity_type(),
+                                        proj.position,
+                                        y_rot,
+                                        x_rot,
+                                    ),
+                                );
+                                state.world.broadcast_all(
+                                    s2c::SET_ENTITY_DATA,
+                                    encode_thrown_potion_metadata(
+                                        proj.entity_id,
+                                        held_now.item_id,
+                                        pid,
+                                    ),
+                                );
+                                crate::sounds::broadcast_potion_throw_sound(
+                                    &state.world,
+                                    player_pos,
+                                    is_lingering,
+                                );
+                                if game_mode != GameMode::Creative
+                                    && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
+                                        p.inventory.consume_slot(held_slot, 1)
+                                            .unwrap_or(ItemStack::EMPTY)
+                                    })
+                                {
+                                    conn.send_packet(
+                                        s2c::SET_PLAYER_INVENTORY,
+                                        &encode_set_player_inventory_slot_full(
+                                            held_slot,
+                                            to_wire_item(&slot_after),
+                                        ),
+                                    )
+                                    .await?;
+                                }
                             } else if held_now.item_id == item_id::BOW {
                                 let power_lvl = held_now.enchantment_level(ench_id::POWER);
                                 let roll = (state.world.clock_snapshot().0 as u8)
                                     .wrapping_add(entity_id as u8);
-                                let can_shoot = if game_mode == GameMode::Creative {
-                                    Some(None)
+                                let shot = if game_mode == GameMode::Creative {
+                                    let tipped = state
+                                        .world
+                                        .mutate_player(entity_id, |p| {
+                                            p.inventory
+                                                .main
+                                                .iter()
+                                                .find(|s| s.item_id == item_id::TIPPED_ARROW)
+                                                .and_then(|s| s.potion_id_opt())
+                                        })
+                                        .flatten();
+                                    Some((None, tipped))
                                 } else {
                                     state
                                         .world
                                         .mutate_player(entity_id, |p| {
-                                            if p.inventory.consume_item(item_id::ARROW, 1) {
+                                            let ammo_slot = p
+                                                .inventory
+                                                .main
+                                                .iter()
+                                                .position(|s| {
+                                                    !s.is_empty()
+                                                        && (s.item_id == item_id::ARROW
+                                                            || s.item_id == item_id::TIPPED_ARROW)
+                                                });
+                                            if let Some(a_idx) = ammo_slot {
+                                                let tipped_pid = if p.inventory.main[a_idx].item_id
+                                                    == item_id::TIPPED_ARROW
+                                                {
+                                                    p.inventory.main[a_idx].potion_id_opt()
+                                                } else {
+                                                    None
+                                                };
+                                                p.inventory.consume_slot(a_idx, 1);
                                                 let _ = p
                                                     .inventory
                                                     .damage_held_item_with_roll(1, roll);
-                                                Some(p.inventory.clone())
+                                                Some((Some(p.inventory.clone()), tipped_pid))
                                             } else {
                                                 None
                                             }
                                         })
                                         .flatten()
-                                        .map(Some)
                                 };
-                                if let Some(maybe_inv) = can_shoot {
+                                if let Some((maybe_inv, tipped_pid)) = shot {
                                     crate::sounds::broadcast_bow_shoot_sound(&state.world, entity_id);
                                     let arrow_id =
                                         state.next_entity_id.fetch_add(1, Ordering::Relaxed);
                                     let eye = [player_pos[0], player_pos[1] + 1.62, player_pos[2]];
-                                    let arrow = state.world.spawn_arrow_with_power(
+                                    let arrow = state.world.spawn_arrow_with_potion(
                                         arrow_id,
                                         entity_id,
                                         eye,
                                         y_rot,
                                         x_rot,
                                         power_lvl,
+                                        tipped_pid,
                                     );
                                     state.world.broadcast_all(
                                         s2c::ADD_ENTITY,
@@ -2587,6 +2844,15 @@ async fn handle_play(
                                             arrow.pitch_deg,
                                         ),
                                     );
+                                    if let Some(pid) = tipped_pid {
+                                        state.world.broadcast_all(
+                                            s2c::SET_ENTITY_DATA,
+                                            encode_tipped_arrow_metadata(
+                                                arrow.entity_id,
+                                                potion_color(pid),
+                                            ),
+                                        );
+                                    }
                                     if let Some(inv_after) = maybe_inv {
                                         sync_player_inventory(conn, &inv_after).await?;
                                     }
@@ -2723,6 +2989,11 @@ async fn handle_play(
                             (player_pos[1] + 1.2).floor() as i32,
                             player_pos[2].floor() as i32,
                         ) == generated_blocks::default_state::WATER;
+                        let effect_mining_mul = state
+                            .world
+                            .mutate_player(entity_id, |p| p.effects.mining_speed_multiplier(in_water))
+                            .unwrap_or(1.0);
+                        let effective_tool_speed = tool_speed * effect_mining_mul;
 
                         if act.action == PlayerActionC2s::ABORT_DESTROY_BLOCK {
                             state.world.mutate_player(entity_id, |p| {
@@ -2739,7 +3010,7 @@ async fn handle_play(
                                 old_state,
                                 held_tool,
                                 held_tier,
-                                tool_speed,
+                                effective_tool_speed,
                                 efficiency_lvl,
                                 player_on_ground,
                                 in_water,
@@ -3150,6 +3421,7 @@ async fn handle_play(
                                     "minecraft:furnace" => Some(MenuKind::Furnace),
                                     "minecraft:smoker" => Some(MenuKind::Smoker),
                                     "minecraft:blast_furnace" => Some(MenuKind::BlastFurnace),
+                                    "minecraft:brewing_stand" => Some(MenuKind::BrewingStand),
                                     "minecraft:enchanting_table" => Some(MenuKind::Enchantment),
                                     "minecraft:anvil"
                                     | "minecraft:chipped_anvil"
@@ -3328,6 +3600,43 @@ async fn handle_play(
                                 )
                                 .await?;
                                 continue;
+                            } else if held_stack.item_id == item_id::GLASS_BOTTLE {
+                                let off = sky_world::placement::face_offset(use_pkt.direction);
+                                let adj = (
+                                    use_pkt.pos.0 + off.0,
+                                    use_pkt.pos.1 + off.1,
+                                    use_pkt.pos.2 + off.2,
+                                );
+                                let hits_water = sky_world::fluids::is_water_or_waterlogged(
+                                    state.world.get_block(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2),
+                                ) || sky_world::fluids::is_water_or_waterlogged(
+                                    state.world.get_block(adj.0, adj.1, adj.2),
+                                );
+                                if hits_water {
+                                    crate::sounds::broadcast_bottle_fill_sound(
+                                        &state.world,
+                                        use_pkt.pos,
+                                    );
+                                    if let Some(inv_after) = state.world.mutate_player(entity_id, |p| {
+                                        let _ = p.inventory.consume_slot(held_slot, 1);
+                                        let water_bottle =
+                                            ItemStack::with_potion(item_id::POTION, 1, 0);
+                                        if p.inventory.main[held_slot].is_empty() {
+                                            p.inventory.main[held_slot] = water_bottle;
+                                        } else {
+                                            let _ = p.inventory.insert(water_bottle);
+                                        }
+                                        p.inventory.clone()
+                                    }) {
+                                        sync_player_inventory(conn, &inv_after).await?;
+                                    }
+                                    conn.send_packet(
+                                        s2c::BLOCK_CHANGED_ACK,
+                                        &encode_block_changed_ack(use_pkt.sequence),
+                                    )
+                                    .await?;
+                                    continue;
+                                }
                             } else if held_stack.item_id == item_id::FLINT_AND_STEEL {
                                 let off = sky_world::placement::face_offset(use_pkt.direction);
                                 let fire_pos = (

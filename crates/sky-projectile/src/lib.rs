@@ -15,6 +15,130 @@ pub struct WorldArrow {
     pub pitch_deg: f32,
     pub ticks_alive: u16,
     pub damage: f32,
+    pub potion_id: Option<u8>,
+}
+
+/// Active thrown splash or lingering potion projectile in flight.
+#[derive(Debug, Clone)]
+pub struct WorldThrownPotion {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub shooter_entity_id: i32,
+    pub is_lingering: bool,
+    pub potion_id: u8,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub ticks_alive: u16,
+}
+
+impl WorldThrownPotion {
+    pub const SPLASH_ENTITY_TYPE: i32 = sky_data::generated_entities::id::SPLASH_POTION as i32;
+    pub const LINGERING_ENTITY_TYPE: i32 =
+        sky_data::generated_entities::id::LINGERING_POTION as i32;
+
+    pub fn from_aim(
+        entity_id: i32,
+        shooter_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        is_lingering: bool,
+        potion_id: u8,
+    ) -> Self {
+        let yaw_rad = f64::from(yaw_deg).to_radians();
+        let pitch_rad = f64::from(pitch_deg.clamp(-89.9, 89.9)).to_radians();
+        let cp = pitch_rad.cos();
+        let dir = [
+            -yaw_rad.sin() * cp,
+            -pitch_rad.sin() + 0.10,
+            yaw_rad.cos() * cp,
+        ];
+        let speed = 0.55;
+        let start = [
+            eye_pos[0] + dir[0] * 0.4,
+            eye_pos[1] - 0.1 + dir[1] * 0.4,
+            eye_pos[2] + dir[2] * 0.4,
+        ];
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            shooter_entity_id,
+            is_lingering,
+            potion_id,
+            position: start,
+            velocity: [dir[0] * speed, dir[1] * speed, dir[2] * speed],
+            ticks_alive: 0,
+        }
+    }
+
+    pub const fn protocol_entity_type(&self) -> i32 {
+        if self.is_lingering {
+            Self::LINGERING_ENTITY_TYPE
+        } else {
+            Self::SPLASH_ENTITY_TYPE
+        }
+    }
+
+    pub fn step_flight(&mut self) {
+        self.position[0] += self.velocity[0];
+        self.position[1] += self.velocity[1];
+        self.position[2] += self.velocity[2];
+        self.velocity[0] *= 0.99;
+        self.velocity[1] = self.velocity[1] * 0.99 - 0.05;
+        self.velocity[2] *= 0.99;
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
+    }
+}
+
+/// Active lingering `minecraft:area_effect_cloud` (`entity_type = 3`) in the world.
+#[derive(Debug, Clone)]
+pub struct WorldAreaEffectCloud {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub position: [f64; 3],
+    pub potion_id: u8,
+    pub argb_color: i32,
+    pub radius: f32,
+    pub min_radius: f32,
+    pub wait_ticks: i32,
+    pub ticks_alive: i32,
+    pub max_duration_ticks: i32,
+}
+
+impl WorldAreaEffectCloud {
+    pub const PROTOCOL_ENTITY_TYPE: i32 =
+        sky_data::generated_entities::id::AREA_EFFECT_CLOUD as i32;
+
+    pub fn new(entity_id: i32, position: [f64; 3], potion_id: u8, argb_color: i32) -> Self {
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            position,
+            potion_id,
+            argb_color,
+            radius: 3.0,
+            min_radius: 0.25,
+            wait_ticks: 10,
+            ticks_alive: 0,
+            max_duration_ticks: 600,
+        }
+    }
+
+    /// Advances cloud lifetime by 1 tick (`50 ms`); returns `true` when this tick can apply effects.
+    pub fn step_tick(&mut self) -> bool {
+        self.ticks_alive += 1;
+        // Shrinks smoothly over 600 ticks (Vanilla radiusPerTick = -3.0 / 600.0 = -0.005)
+        self.radius = (self.radius - 0.005).max(0.0);
+        self.ticks_alive > self.wait_ticks && self.ticks_alive % 5 == 0
+    }
+
+    pub fn consume_on_use(&mut self) {
+        self.radius = (self.radius - 0.5).max(0.0);
+    }
+
+    pub fn is_expired(&self) -> bool {
+        self.ticks_alive >= self.max_duration_ticks || self.radius < self.min_radius
+    }
 }
 
 impl WorldArrow {
@@ -68,7 +192,13 @@ impl WorldArrow {
             pitch_deg,
             ticks_alive: 0,
             damage,
+            potion_id: None,
         }
+    }
+
+    pub fn with_potion(mut self, potion_id: Option<u8>) -> Self {
+        self.potion_id = potion_id;
+        self
     }
 
     /// Advances ballistic trajectory by 1 server tick (`50 ms`: velocity + drag + gravity).

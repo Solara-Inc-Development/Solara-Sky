@@ -7,14 +7,16 @@ use rayon::prelude::*;
 use sky_api::RegionTickSummary;
 use sky_protocol::config_play::{encode_block_update, encode_system_chat};
 use sky_protocol::entities::{
-    encode_add_entity, encode_entity_metadata_ageable, encode_entity_metadata_full,
-    encode_experience_orb_metadata, encode_remove_entities, encode_teleport_entity,
+    encode_add_entity, encode_area_effect_cloud_metadata, encode_entity_metadata_ageable,
+    encode_entity_metadata_with_effects, encode_experience_orb_metadata, encode_remove_entities,
+    encode_teleport_entity,
 };
 use sky_protocol::generated_packets;
 use sky_protocol::survival::{
     encode_block_destruction, encode_container_set_data, encode_container_set_slot_full,
-    encode_hurt_animation, encode_remove_mob_effect, encode_set_experience, encode_set_health,
-    encode_set_player_inventory_slot_full, encode_set_time_26_3, encode_take_item_entity,
+    encode_hurt_animation, encode_level_event, encode_remove_mob_effect, encode_set_experience,
+    encode_set_health, encode_set_player_inventory_slot_full, encode_set_time_26_3,
+    encode_take_item_entity, encode_update_mob_effect,
 };
 use sky_world::farming::{inspect_crop_state, is_farmland_state, step_farming_random_tick};
 use sky_world::terrain::worker_threads;
@@ -420,6 +422,64 @@ pub fn run_parallel_region_tick(
             ),
         );
     }
+    for proj in outcome.moved_potions {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(proj.entity_id, proj.position, 0.0, 0.0, false),
+        );
+    }
+    for (_tid, pos, _lingering, _potion_id, argb) in outcome.potion_impacts {
+        let bpos = (
+            pos[0].floor() as i32,
+            pos[1].floor() as i32,
+            pos[2].floor() as i32,
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::LEVEL_EVENT,
+            encode_level_event(2002, bpos, argb, false),
+        );
+    }
+    for (pos, potion_id, argb) in outcome.pending_clouds {
+        let cloud_eid = state
+            .next_entity_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let cloud = state
+            .world
+            .spawn_area_effect_cloud(cloud_eid, pos, potion_id, argb);
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                cloud.entity_id,
+                cloud.uuid,
+                sky_projectile::WorldAreaEffectCloud::PROTOCOL_ENTITY_TYPE,
+                cloud.position,
+                0.0,
+                0.0,
+            ),
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_area_effect_cloud_metadata(
+                cloud.entity_id,
+                cloud.radius,
+                cloud.ticks_alive < cloud.wait_ticks,
+                cloud.argb_color,
+            ),
+        );
+    }
+    for (cid, radius, waiting, argb) in outcome.cloud_updates {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_area_effect_cloud_metadata(cid, radius, waiting, argb),
+        );
+    }
+    for (pid, eff_id, amp, dur) in outcome.applied_effects {
+        state.world.send_direct(
+            pid,
+            generated_packets::play::clientbound::UPDATE_MOB_EFFECT,
+            encode_update_mob_effect(pid, eff_id, amp, dur),
+        );
+    }
     for (mob, hurt_yaw, died) in outcome.arrow_hit_mobs {
         crate::sounds::broadcast_arrow_hit_sound(&state.world, mob.entity_id);
         crate::sounds::broadcast_mob_hurt_sound(&state.world, mob.entity_id);
@@ -513,10 +573,14 @@ pub fn run_parallel_region_tick(
             );
         }
     }
-    for (pid, on_fire, sneaking, sprinting, air_supply) in outcome.metadata_updates {
+    for (pid, on_fire, sneaking, sprinting, invisible, glowing, air_supply) in
+        outcome.metadata_updates
+    {
         state.world.broadcast_all(
             generated_packets::play::clientbound::SET_ENTITY_DATA,
-            encode_entity_metadata_full(pid, on_fire, sneaking, sprinting, air_supply),
+            encode_entity_metadata_with_effects(
+                pid, on_fire, sneaking, sprinting, invisible, glowing, air_supply,
+            ),
         );
     }
     for (pid, slot, st) in outcome.slot_updates {
@@ -532,6 +596,27 @@ pub fn run_parallel_region_tick(
             generated_packets::play::clientbound::BLOCK_DESTRUCTION,
             encode_block_destruction(breaker_id, pos, stage),
         );
+    }
+    for bu in outcome.brewing_updates {
+        for (idx, st) in bu.slots.iter().enumerate() {
+            state.world.send_direct(
+                bu.player_id,
+                generated_packets::play::clientbound::CONTAINER_SET_SLOT,
+                encode_container_set_slot_full(
+                    bu.container_id,
+                    bu.state_id,
+                    idx as i16,
+                    to_wire_item(st),
+                ),
+            );
+        }
+        for (prop_id, val) in bu.data.iter().enumerate() {
+            state.world.send_direct(
+                bu.player_id,
+                generated_packets::play::clientbound::CONTAINER_SET_DATA,
+                encode_container_set_data(bu.container_id, prop_id as i16, *val),
+            );
+        }
     }
     for fu in outcome.furnace_updates {
         for (idx, st) in fu.slots.iter().enumerate() {
